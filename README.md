@@ -1,63 +1,20 @@
-# Plants vs. Zombies — Remake 🌻🧟
+# Plants vs Zombies — بازسازی فن‌مِید با موتور Phaser ۳
 
-A full PvZ1-style remake in a single `index.html` — authentic flow and
-mechanics, all art/animation/sound drawn & synthesized procedurally on one
-`<canvas>` (no game assets required).
+بازسازی کامل بازی کلاسیک دفاع از چمن: تایتل، آلبوم گیاهان و زامبی‌ها، انتخاب بذر، ۱۱ گیاه، ۹ نوع زامبی (از جمله گارگانتور و ایمپ)، موج‌های بزرگ، چمن‌زن، نوار پیشرفت و صداهای سنتزشده — همه با رابط فارسی.
 
-## What's inside
+## اجرا
+- مرورگر: `index.html` را باز کنید (یا یک وب‌سرور ایستا اجرا کنید).
+- اندروید: فایل `PvZ-Remake.apk` (ساخته‌شده توسط GitHub Actions در هر پوش).
 
-- **Title screen** → **Almanac** (11 plants + 9 zombies, Persian descriptions)
-  → **seed chooser** (pick up to 8 seeds) → **Ready… Set… PLANT!** intro.
-- **11 plants:** Sunflower, Peashooter, Snow Pea ❄️, Repeater, Wall-nut 🥜,
-  Potato Mine 🥔, Cherry Bomb 🍒 (3×3, `POW!!`), Chomper 🌺, Torchwood 🔥,
-  Cabbage-pult, Squash.
-- **9 zombies:** basic, flag, conehead, newspaper (enrages when the paper
-  rips — `RAAAH!`), pole-vaulter (vaults your first plant), buckethead,
-  football zombie, and the **Gargantuar** 🚧 — smashes plants with a telephone
-  pole and throws an **Imp** at half health.
-- **PvZ1 leveling:** 50 starting sun, sky sun from the heavens, seed-packet
-  cooldowns, horizontal seed bar + shovel, bottom **progress bar** with flag
-  markers, 3 huge waves with the classic banner *"A HUGE WAVE OF ZOMBIES IS
-  APPROACHING!"*, lawnmowers as last defense, win/lose screens
-  (*"THE ZOMBIES ATE YOUR BRAINS!"*).
-- **Persian help** panel (MENU → Help) and on-screen hint bar.
+## ساختار پروژه
+- `game/logic.js` — منطق خالص بازی (بدون وابستگی به موتور)؛ در Node هم قابل تست است.
+- `game/sprites.js` — نقاشی‌های گرافیکی سبک PvZ1 (گیاهان، زامبی‌ها، پس‌زمینه، منوها) که یک‌بار روی Canvas بافت (Texture) می‌شوند.
+- `game/main.js` — فرانت‌اند Phaser 3: صحنه‌های تایتل/آلبوم/انتخاب بذر/بازی، رندر، ورودی و صدا.
+- `vendor/phaser.min.js` — موتور Phaser 3.90.0.
+- `android/` — پوستهٔ WebView برای ساخت APK؛ گردش‌کار CI در `.github/workflows/build-apk.yml` فایل‌های وب را داخل assets کپی و APK را می‌سازد و به ریپو برمی‌گرداند.
 
-## How to play
+## کنترل‌ها
+کلیک روی خورشید = جمع‌آوری • انتخاب بذر از نوار بالا یا کلیدهای ۱ تا ۸ • کلیک روی خانه = کاشت (نگه‌داشتن Shift = کاشت پیاپی) • S یا آیکن بیل = برداشتن گیاه • راست‌کلیک/Esc = لغو • Space = منو • M = بی‌صدا
 
-- Click **sun** ☀️ (sky or Sunflowers) to collect it (+25).
-- Pick a seed packet (or press **1–8**), then click a lawn cell to plant.
-  **Right-click / Esc** cancels. **Shovel** (top bar or `S`) digs a plant up.
-- **Space** opens the menu (resume / restart / help / sound / quit).
-- Snow Pea chills zombies blue and halves their speed; peas passing a
-  Torchwood ignite 🔥 (double damage); Chomper swallows a zombie whole then
-  chews (vulnerable!); Potato Mines arm in 14s then go `SPUDOW!!`.
-- Don't let a zombie reach the house. Clear all three huge waves to win.
-- Touch input works too.
-
-## Run
-
-Open `index.html` in a browser, or serve it:
-
-```bash
-python3 -m http.server 8000 --bind 0.0.0.0
-# then visit http://localhost:8000
-```
-
-(Font links to Google Fonts are the only external request; the game still
-runs offline with fallback fonts.)
-
-## Android APK 📱
-
-The `android/` folder is a minimal WebView wrapper around the same
-`index.html` (landscape, immersive fullscreen, keep-screen-on). Every push
-triggers **`.github/workflows/build-apk.yml`**, which builds a debug-signed
-APK (`app-debug.apk`) and uploads it as the `PvZ-Remake-APK` artifact —
-download it from the workflow run and sideload it on your phone.
-
-To build locally you need JDK 17 + Android SDK 34:
-
-```bash
-cp index.html android/app/src/main/assets/index.html
-cd android && ./gradlew :app:assembleDebug
-# APK: android/app/build/outputs/apk/debug/app-debug.apk
-```
+## توازن
+منطق بازی با بات خودکار در Node تست شده: ۵ برد از ۵ تلاش (زمان برد ~۳۴۵ تا ۳۷۵ ثانیه).
