@@ -8,7 +8,7 @@ let ctx = null;
 let tGlobal = 1.2;
 const TAU = Math.PI * 2;
 const W = 960, H = 600;
-const GX = 118, GY = 104, CW = 79, CH = 90, COLS = 9, ROWS = 5;
+const GX = 126, GY = 92, CW = 79, CH = 96, COLS = 9, ROWS = 5;
 const GRID_R = GX + CW * COLS, GRID_B = GY + CH * ROWS;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;

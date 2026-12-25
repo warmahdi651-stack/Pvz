@@ -337,6 +337,7 @@ class GameScene extends Phaser.Scene {
     this.loadout = (data && data.loadout && data.loadout.length ? data.loadout : L.DEFAULT_LOADOUT).slice();
     this.S = L.createState(this.loadout);
     this.selectedType = null;
+    this.dragType = null;
     this.shovelMode = false;
     this.menuOpen = false;
     this.endShown = false;
@@ -359,7 +360,7 @@ class GameScene extends Phaser.Scene {
     this.plantShadowImgs = new Map();
     this.mowerImgs = [];
     for (let r = 0; r < 5; r++) {
-      this.mowerImgs.push(this.add.image(GX - 36, L.feetYOf(r) + 8, 'mower').setOrigin(0.514, 0.818).setDisplaySize(70, 55).setDepth(r * 10 + 1));
+      this.mowerImgs.push(this.add.image(GX - 36 + 40, L.feetYOf(r) + 8, 'mower').setOrigin(0.514, 0.818).setDisplaySize(70, 55).setDepth(r * 10 + 1));
     }
     this.peaImgs = [];
     for (let i = 0; i < 90; i++) this.peaImgs.push(this.add.image(-100, -100, 'pea').setOrigin(0.5).setDisplaySize(20, 20).setVisible(false));
@@ -374,18 +375,22 @@ class GameScene extends Phaser.Scene {
     this.barStatic = this.add.graphics().setDepth(900);
     const bs = this.barStatic;
     bs.fillStyle(0x7a5228);
-    bs.fillRect(0, 0, W, 86);
+    bs.fillRect(0, 0, W, 78);
     bs.fillStyle(0x9a6a38, 0.5); bs.fillRect(0, 4, W, 14);
-    bs.fillStyle(0x54371a, 0.55); bs.fillRect(0, 62, W, 24);
+    bs.fillStyle(0x54371a, 0.55); bs.fillRect(0, 54, W, 24);
     bs.fillStyle(0xffe6b4, 0.18); bs.fillRect(0, 0, W, 4);
     bs.lineStyle(1.6, 0x3c2410, 0.45);
-    for (let x = 64; x < W; x += 64) bs.lineBetween(x, 4, x, 82);
+    for (let x = 64; x < W; x += 64) bs.lineBetween(x, 4, x, 74);
     bs.lineStyle(1.3, 0x2d1c08, 0.25);
     for (let i = 0; i < 22; i++) {
-      const gy = 8 + ((i * 29) % 70), gx = (i * 197) % (W - 180);
+      const gy = 8 + ((i * 29) % 62), gx = (i * 197) % (W - 180);
       bs.lineBetween(gx, gy, gx + 90 + ((i * 11) % 30), gy + ((i % 3) - 1) * 2);
     }
-    bs.fillStyle(0x2a1a08, 0.65); bs.fillRect(0, 82, W, 4);
+    bs.fillStyle(0x2a1a08, 0.65); bs.fillRect(0, 74, W, 4);
+    // left seed-column backing (wood panel behind the vertical packets)
+    bs.fillStyle(0x6e4a26, 0.92); bs.fillRoundedRect(4, 80, 112, H - 88, 10);
+    bs.fillStyle(0x8a5f30, 0.85); bs.fillRoundedRect(8, 84, 104, H - 96, 8);
+    bs.lineStyle(2.5, 0x3c2410, 0.8); bs.strokeRoundedRect(4, 80, 112, H - 88, 10);
     // sun box
     const sb = L.SUN_BOX;
     bs.fillStyle(0xf3e5b8); bs.fillRoundedRect(sb.x, sb.y, sb.w, sb.h, 8);
@@ -409,22 +414,25 @@ class GameScene extends Phaser.Scene {
 
     this.dynGfx = this.add.graphics().setDepth(910);
     this.packetImgs = [];
+    this.packetBaseScales = [];
     this.packetCostTexts = [];
     this.loadout.forEach((tp, i) => {
       const r = L.packetRect(i);
-      const im = this.add.image(r.x + r.w / 2, r.y + r.h / 2, 'pimg_' + tp).setOrigin(0.5, 0.98).setDepth(912);
-      fitBox(this, im, 57, 58);
-      im.y = r.y + 66;
+      const im = this.add.image(r.x + r.w / 2, r.y + 44, 'pimg_' + tp).setOrigin(0.5, 0.98).setDepth(912);
+      fitBox(this, im, 88, 42);
       this.packetImgs.push(im);
-      const mini = this.add.image(r.x + 11, r.y + r.h - 11, 'sun_small').setDisplaySize(13, 13).setDepth(913);
-      const ct = this.add.text(r.x + 20, r.y + r.h - 6, String(L.DEFS[tp].cost), { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#332211' }).setOrigin(0, 1).setDepth(913);
+      this.packetBaseScales.push(im.scaleX);
+      const mini = this.add.image(r.x + 13, r.y + r.h - 10, 'sun_small').setDisplaySize(14, 14).setDepth(913);
+      const ct = this.add.text(r.x + 22, r.y + r.h - 5, String(L.DEFS[tp].cost), { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#332211' }).setOrigin(0, 1).setDepth(913);
       this.packetCostTexts.push(ct);
     });
     const shr = L.SHOVEL_RECT;
     this.shovelImg = this.add.image(shr.x + shr.w / 2, shr.y + shr.h / 2, 'shovel').setOrigin(0.5).setDisplaySize(34, 49).setDepth(912);
     this.brainImg = this.add.image(pg.x + pg.w - 16, pg.y + pg.h / 2, 'brain').setDisplaySize(26, 26).setDepth(913);
+    this.progHead = this.add.image(pg.x, pg.y + pg.h / 2, 'zimg_basic').setOrigin(0.5).setDepth(913);
+    fitBox(this, this.progHead, 20, 26);
 
-    this.hintText = this.add.text(10, H - 8, '', { fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: '#ffffff', stroke: '#20300e', strokeThickness: 4 }).setOrigin(0, 1).setDepth(920);
+    this.hintText = this.add.text(480, H - 8, '', { fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: '#ffffff', stroke: '#20300e', strokeThickness: 4 }).setOrigin(0.5, 1).setDepth(920);
     this.bannerText = this.add.text(W / 2, 250, '', { fontFamily: FONT, fontSize: '42px', fontStyle: 'bold', color: '#ffdf5e', stroke: '#4a1500', strokeThickness: 8 }).setOrigin(0.5).setDepth(950).setVisible(false);
     this.bannerText.setShadow(4, 5, 'rgba(0,0,0,0.5)', 6);
 
@@ -434,6 +442,7 @@ class GameScene extends Phaser.Scene {
     /* ---- input ---- */
     this.input.on('pointermove', (p) => { this.mouse.x = p.worldX; this.mouse.y = p.worldY; });
     this.input.on('pointerdown', (p) => this.onPointerDown(p));
+    this.input.on('pointerup', (p) => this.onPointerUp(p));
     this.input.keyboard.on('keydown', (e) => this.onKey(e));
     this.input.manager.canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
 
@@ -463,31 +472,35 @@ class GameScene extends Phaser.Scene {
     if (this._suppress) { this._suppress = false; return; }
     if (this.menuOpen || this.endShown) return;
     const x = p.worldX, y = p.worldY;
-    if (p.event && p.event.button === 2) { this.selectedType = null; this.shovelMode = false; this.hintDirty = true; return; }
+    if (p.event && p.event.button === 2) { this.selectedType = null; this.dragType = null; this.shovelMode = false; this.hintDirty = true; return; }
     const S = this.S;
-    // 1) suns first
+    // 1) suns first (generous touch radius for mobile)
     let best = null, bd = 1e9;
     for (const s of S.suns) {
       if (s.state === 'collect') continue;
       const d = Math.hypot(s.x - x, s.y - y);
-      if (d < 38 && d < bd) { bd = d; best = s; }
+      if (d < 46 && d < bd) { bd = d; best = s; }
     }
     if (best) { L.collectSun(S, best); return; }
-    // 2) top bar
-    if (y < 86) {
+    // 2) left seed column (mobile layout)
+    if (x < 118) {
       for (let i = 0; i < this.loadout.length; i++) {
         const r = L.packetRect(i);
         if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) {
           const tp = this.loadout[i];
           this.selectedType = this.selectedType === tp ? null : tp;
+          this.dragType = this.selectedType; // supports drag-to-cell planting
           this.shovelMode = false; this.hintDirty = true; Sfx.play('click');
           return;
         }
       }
+    }
+    // 3) top bar (shovel)
+    if (y < 78) {
       const sr = L.SHOVEL_RECT;
       if (x >= sr.x && x < sr.x + sr.w && y >= sr.y && y < sr.y + sr.h) {
         this.shovelMode = !this.shovelMode;
-        if (this.shovelMode) this.selectedType = null;
+        if (this.shovelMode) { this.selectedType = null; this.dragType = null; }
         this.hintDirty = true; Sfx.play('click'); return;
       }
       return;
@@ -508,6 +521,17 @@ class GameScene extends Phaser.Scene {
         this.hintDirty = true;
       } else Sfx.play('error');
     }
+  }
+  onPointerUp(p) {
+    if (!this.dragType || this.menuOpen || this.endShown) { this.dragType = null; return; }
+    const tp = this.dragType;
+    this.dragType = null;
+    const cell = this.cellAt(p.worldX, p.worldY);
+    if (!cell) return; // plain tap on packet: keep selection for tap-tap planting
+    if (L.tryPlant(this.S, tp, cell.r, cell.c)) {
+      if (!(p.event && p.event.shiftKey)) this.selectedType = null;
+      this.hintDirty = true;
+    } else Sfx.play('error');
   }
   toggleMenu() {
     if (this.endShown) return;
@@ -730,6 +754,16 @@ class GameScene extends Phaser.Scene {
       if (!Lb) { im.setVisible(false); return; }
       im.setPosition(Lb.x, Lb.y).setRotation(Lb.rot).setDepth(Lb.row * 10 + 5).setVisible(true);
     });
+    // sun magnet: while the pointer is held down, nearby idle suns drift toward it
+    const ap = this.input.activePointer;
+    if (ap && ap.isDown && !this.menuOpen && !this.endShown) {
+      for (const s of S.suns) {
+        if (s.state !== 'idle') continue;
+        const dx = this.mouse.x - s.x, dy = this.mouse.y - s.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 1 && d < 120) { s.x += dx * 0.16; s.y += dy * 0.16; }
+      }
+    }
     // suns
     this.sunImgs.forEach((im, i) => {
       const s = S.suns[i];
@@ -743,7 +777,7 @@ class GameScene extends Phaser.Scene {
     S.mowers.forEach((m, r) => {
       const im = this.mowerImgs[r];
       if (m.state === 'gone') { im.setVisible(false); return; }
-      im.setVisible(true).setPosition(m.x, L.feetYOf(r) + 8);
+      im.setVisible(true).setPosition(m.x + 40, L.feetYOf(r) + 8); // peek out from behind seed column
       if (m.state === 'running' && Math.random() < 0.4) {
         this.particles.push({ x: m.x - 14, y: L.feetYOf(r) + 4, vx: -50 - Math.random() * 40, vy: -40 - Math.random() * 40, life: 0, maxLife: 0.4, size: 2.5 + Math.random() * 2, color: '#cbb98a', grav: 160 });
       }
@@ -838,6 +872,9 @@ class GameScene extends Phaser.Scene {
         g.fillRoundedRect(r.x + 1, r.y + 1, r.w - 2, (r.h - 2) * frac, 6);
       }
       this.packetImgs[i].setAlpha(afford ? 1 : 0.55);
+      this.packetImgs[i].setY(r.y + 44 + (isSel ? -4 : 0));
+      const bs = this.packetBaseScales[i] || 1;
+      this.packetImgs[i].setScale(isSel ? bs * 1.12 : bs);
       this.packetCostTexts[i].setColor(afford ? '#332211' : '#b02020');
     });
     // progress
@@ -852,6 +889,7 @@ class GameScene extends Phaser.Scene {
       const fx = pg.x + pg.w * f;
       g.lineBetween(fx, pg.y - 3, fx, pg.y + pg.h + 3);
     }
+    if (this.progHead) this.progHead.setPosition(pg.x + pg.w * frac, pg.y + pg.h / 2);
     // hover cell + ghost
     this.hoverGfx.clear();
     const cell = this.cellAt(this.mouse.x, this.mouse.y);
@@ -867,6 +905,9 @@ class GameScene extends Phaser.Scene {
         const gd = plantDisp(this, this.selectedType);
         this.ghost.setTexture('pimg_' + this.selectedType).setDisplaySize(gd.w, gd.h).setPosition(L.cellCX(cell.c), L.feetYOf(cell.r) + 6).setVisible(true);
       } else this.ghost.setVisible(false);
+    } else if (this.dragType && playing) {
+      const gd2 = plantDisp(this, this.dragType);
+      this.ghost.setTexture('pimg_' + this.dragType).setDisplaySize(gd2.w, gd2.h).setPosition(this.mouse.x, this.mouse.y + 10).setVisible(true);
     } else this.ghost.setVisible(false);
     // banner
     if (S.banner) {

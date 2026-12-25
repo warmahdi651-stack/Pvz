@@ -6,15 +6,15 @@
 (function (global) {
 'use strict';
 
-/* layout (PvZ1 PC) */
+/* layout (PvZ mobile — left seed column, top bar) */
 const W = 960, H = 600;
-const GX = 118, GY = 104, CW = 79, CH = 90, COLS = 9, ROWS = 5;
+const GX = 126, GY = 92, CW = 79, CH = 96, COLS = 9, ROWS = 5;
 const GRID_R = GX + CW * COLS, GRID_B = GY + CH * ROWS;
-const SUN_BOX = { x: 10, y: 10, w: 104, h: 66 };
-const SHOVEL_RECT = { x: 676, y: 10, w: 54, h: 66 };
-const MENU_RECT = { x: 742, y: 8, w: 208, h: 56 };
-const PROG = { x: 340, y: 570, w: 592, h: 15 };
-const packetRect = i => ({ x: 122 + i * 69, y: 10, w: 63, h: 72 });
+const SUN_BOX = { x: 10, y: 10, w: 104, h: 58 };
+const SHOVEL_RECT = { x: 122, y: 12, w: 54, h: 54 };
+const MENU_RECT = { x: 782, y: 10, w: 168, h: 52 };
+const PROG = { x: 200, y: 26, w: 490, h: 14 };
+const packetRect = i => ({ x: 10, y: 84 + i * 63, w: 104, h: 57 });
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -524,7 +524,7 @@ function update(S, dt) {
     else if (s.state === 'idle') { s.ttl -= dt; if (s.ttl <= 0) { S.suns.splice(i, 1); continue; } }
     else if (s.state === 'collect') {
       s.collectT += dt / 0.75; const tt = clamp(s.collectT, 0, 1); const e = tt * tt * (3 - 2 * tt);
-      const tx = SUN_BOX.x + 52, ty = SUN_BOX.y + 33;
+      const tx = SUN_BOX.x + SUN_BOX.w / 2, ty = SUN_BOX.y + SUN_BOX.h / 2;
       const mx = (s.fromX + tx) / 2, my = Math.min(s.fromY, ty) - 90;
       s.x = lerp(lerp(s.fromX, mx, e), lerp(tx, mx, e), e);
       s.y = lerp(lerp(s.fromY, my, e), lerp(ty, my, e), e);
