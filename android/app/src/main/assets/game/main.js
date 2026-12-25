@@ -25,6 +25,18 @@ const ZDESC = {
 function ensureBaked(scene) {
   if (!scene.textures.exists('lawn_bg')) PAINT.bakeAll(scene);
 }
+/* Real sprite images (img_keyed/) — heights in logical px for world objects */
+const PLANT_H = { sunflower: 112, peashooter: 98, snowpea: 98, repeater: 100, wallnut: 104, potatomine: 62, cherrybomb: 98, chomper: 112, torchwood: 108, cabbagepult: 104, squash: 104 };
+const ZOM_H = { basic: 126, flag: 142, cone: 126, newspaper: 120, pole: 150, bucket: 126, football: 126, gargantuar: 198, imp: 64 };
+function texWH(scene, key) {
+  const tex = scene.textures.get(key);
+  const src = tex && tex.getSourceImage();
+  return { w: (src && src.width) || 100, h: (src && src.height) || 100 };
+}
+function fitH(scene, img, h) { const s = texWH(scene, img.texture.key); img.setDisplaySize(h * s.w / s.h, h); return img; }
+function fitBox(scene, img, mw, mh) { const s = texWH(scene, img.texture.key); const sc = Math.min(mw / s.w, mh / s.h); img.setDisplaySize(s.w * sc, s.h * sc); return img; }
+function plantDisp(scene, tp) { const s = texWH(scene, 'pimg_' + tp); const h = PLANT_H[tp] || 108; return { w: h * s.w / s.h, h }; }
+function zomDisp(scene, tp) { const s = texWH(scene, 'zimg_' + tp); const h = ZOM_H[tp] || 126; return { w: h * s.w / s.h, h }; }
 function hexNum(css) { return parseInt(String(css).replace('#', ''), 16) || 0xffffff; }
 function makeButton(scene, x, y, w, label, cb, opts) {
   opts = opts || {};
@@ -132,12 +144,26 @@ const Sfx = {
 };
 window.addEventListener('pointerdown', () => Sfx.init(), { passive: true });
 
+/* ================= Boot scene: load real sprite images ================= */
+class BootScene extends Phaser.Scene {
+  constructor() { super('Boot'); }
+  preload() {
+    for (const tp of L.PLANT_ORDER) this.load.image('pimg_' + tp, 'img_keyed/' + tp + '.png');
+    for (const tp of ZOMBIE_TYPES) this.load.image('zimg_' + tp, 'img_keyed/z_' + tp + '.png');
+    this.load.image('lawn_photo', 'img_keyed/lawn_bg.jpg');
+  }
+  create() {
+    ensureBaked(this);
+    this.scene.start('Title');
+  }
+}
+
 /* ================= Title scene ================= */
 class TitleScene extends Phaser.Scene {
   constructor() { super('Title'); }
   create() {
     ensureBaked(this);
-    this.add.image(W / 2, H / 2, 'lawn_bg').setDisplaySize(W, H).setDepth(0);
+    this.add.image(W / 2, H / 2, 'lawn_photo').setDisplaySize(W, H).setDepth(0);
     this.add.rectangle(0, 0, W, H, 0x0a1406, 0.38).setOrigin(0, 0).setDepth(1);
 
     const t1 = shadowedText(this, W / 2, 92, 'PLANTS', 72, '#8fe35a', 10);
@@ -146,12 +172,15 @@ class TitleScene extends Phaser.Scene {
     [t1, t3].forEach((t, i) => this.tweens.add({ targets: t, scale: { from: 1, to: 1.03 }, duration: 1400 + i * 300, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' }));
     shadowedText(this, W / 2, 268, 'بازسازی کامل با موتور Phaser ۳ — گرافیک نقاشی‌شده', 20, '#f3e5b8', 10);
 
-    const pea = this.add.image(228, 452, 'plant_peashooter').setOrigin(0.5, 0.946).setDisplaySize(150, 163).setDepth(5);
-    this.tweens.add({ targets: pea, y: 442, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
-    const zom = this.add.image(742, 478, 'zom_basic_a').setOrigin(0.5, 0.93).setDisplaySize(165, 211).setDepth(5);
+    const pea = this.add.image(228, 472, 'pimg_peashooter').setOrigin(0.5, 0.98).setDepth(5);
+    fitH(this, pea, 168);
+    this.tweens.add({ targets: pea, y: 462, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    const zom = this.add.image(742, 488, 'zimg_basic').setOrigin(0.5, 0.98).setDepth(5);
+    fitH(this, zom, 208);
     this.tweens.add({ targets: zom, x: 722, duration: 1600, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
-    const garg = this.add.image(842, 486, 'zom_gargantuar_a').setOrigin(0.5, 0.958).setDisplaySize(120, 175).setDepth(4);
-    this.tweens.add({ targets: garg, y: 480, duration: 1200, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    const garg = this.add.image(842, 494, 'zimg_gargantuar').setOrigin(0.5, 0.98).setDepth(4);
+    fitH(this, garg, 218);
+    this.tweens.add({ targets: garg, y: 488, duration: 1200, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
 
     makeButton(this, W / 2, 338, 330, '▶  ماجراجویی', () => this.scene.start('Chooser'), { fontSize: 26, bg: '#b83a1e' });
     makeButton(this, W / 2, 408, 330, 'آلبوم گیاهان و زامبی‌ها', () => this.scene.start('Almanac'), { fontSize: 22 });
@@ -189,7 +218,7 @@ class AlmanacScene extends Phaser.Scene {
   constructor() { super('Almanac'); }
   create() {
     ensureBaked(this);
-    this.add.image(W / 2, H / 2, 'lawn_bg').setDisplaySize(W, H).setAlpha(0.5).setDepth(0);
+    this.add.image(W / 2, H / 2, 'lawn_photo').setDisplaySize(W, H).setAlpha(0.5).setDepth(0);
     this.add.rectangle(0, 0, W, H, 0x0a1406, 0.35).setOrigin(0, 0).setDepth(1);
     const g = this.add.graphics().setDepth(2);
     g.fillStyle(0xf3e5b8, 0.97); g.fillRoundedRect(24, 18, W - 48, H - 36, 16);
@@ -204,7 +233,8 @@ class AlmanacScene extends Phaser.Scene {
       const card = this.add.graphics().setDepth(3);
       card.fillStyle(0xfff6d8); card.fillRoundedRect(x, y, 214, 112, 10);
       card.lineStyle(2.5, 0xa8843c); card.strokeRoundedRect(x, y, 214, 112, 10);
-      const icon = this.add.image(x + 52, y + 58, 'icon_' + tp).setOrigin(0.5, 0.833).setDisplaySize(tp === 'wallnut' ? 48 : 44, tp === 'wallnut' ? 57 : 53).setDepth(4);
+      const icon = this.add.image(x + 52, y + 98, 'pimg_' + tp).setOrigin(0.5, 0.98).setDepth(4);
+      fitBox(this, icon, 86, 88);
       const name = this.add.text(x + 96, y + 14, def.fa, { fontFamily: FONT, fontSize: '19px', fontStyle: 'bold', color: '#4a2c08' }).setDepth(4);
       const en = this.add.text(x + 96, y + 38, def.label, { fontFamily: FONT, fontSize: '12px', color: '#8a7a5a' }).setDepth(4);
       const desc = this.add.text(x + 96, y + 56, def.desc, { fontFamily: FONT, fontSize: '14px', color: '#5a4632', wordWrap: { width: 112 } }).setDepth(4);
@@ -218,10 +248,10 @@ class AlmanacScene extends Phaser.Scene {
       const card = this.add.graphics().setDepth(3);
       card.fillStyle(0xe8e2d0); card.fillRoundedRect(x, y, 94, 92, 8);
       card.lineStyle(2, 0x8a8474); card.strokeRoundedRect(x, y, 94, 92, 8);
-      const tex = this.textures.get('zom_' + tp + '_a');
+      const tex = this.textures.get('zimg_' + tp);
       const fr = tex.getSourceImage();
       const hh = 64, ww = fr.width * (hh / fr.height);
-      this.add.image(x + 47, y + 58, 'zom_' + tp + '_a').setOrigin(0.5, 1).setDisplaySize(Math.min(ww, 96), hh).setDepth(4);
+      this.add.image(x + 47, y + 58, 'zimg_' + tp).setOrigin(0.5, 1).setDisplaySize(Math.min(ww, 96), hh).setDepth(4);
       this.add.text(x + 47, y + 80, L.ZOMBIE_INFO[tp].fa, { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#3a3428' }).setOrigin(0.5).setDepth(4);
     });
   }
@@ -233,7 +263,7 @@ class ChooserScene extends Phaser.Scene {
   create() {
     ensureBaked(this);
     this.selected = L.DEFAULT_LOADOUT.slice();
-    this.add.image(W / 2, H / 2, 'lawn_bg').setDisplaySize(W, H).setAlpha(0.55).setDepth(0);
+    this.add.image(W / 2, H / 2, 'lawn_photo').setDisplaySize(W, H).setAlpha(0.55).setDepth(0);
     this.add.rectangle(0, 0, W, H, 0x0a1406, 0.35).setOrigin(0, 0).setDepth(1);
     const g = this.add.graphics().setDepth(2);
     g.fillStyle(0xf3e5b8, 0.97); g.fillRoundedRect(24, 18, W - 48, H - 36, 16);
@@ -245,7 +275,7 @@ class ChooserScene extends Phaser.Scene {
       const sg = this.add.graphics().setDepth(3);
       sg.fillStyle(0xfff6d8); sg.fillRoundedRect(x, y, 66, 76, 8);
       sg.lineStyle(2.5, 0xa8843c); sg.strokeRoundedRect(x, y, 66, 76, 8);
-      const im = this.add.image(x + 33, y + 40, 'icon_sunflower').setOrigin(0.5, 0.833).setDepth(4).setVisible(false);
+      const im = this.add.image(x + 33, y + 66, 'pimg_sunflower').setOrigin(0.5, 0.98).setDepth(4).setVisible(false);
       this.slotImgs.push(im);
     }
     L.PLANT_ORDER.forEach((tp, i) => {
@@ -254,7 +284,8 @@ class ChooserScene extends Phaser.Scene {
       const cg = this.add.graphics().setDepth(3);
       cg.fillStyle(0xfff6d8); cg.fillRoundedRect(x, y, 206, 106, 10);
       cg.lineStyle(3, 0xa8843c); cg.strokeRoundedRect(x, y, 206, 106, 10);
-      const im = this.add.image(x + 48, y + 56, 'icon_' + tp).setOrigin(0.5, 0.833).setDisplaySize(46, 55).setDepth(4);
+      const im = this.add.image(x + 48, y + 92, 'pimg_' + tp).setOrigin(0.5, 0.98).setDepth(4);
+      fitBox(this, im, 82, 80);
       this.add.text(x + 88, y + 18, L.DEFS[tp].fa, { fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#4a2c08' }).setDepth(4);
       this.add.text(x + 88, y + 44, 'هزینه: ' + L.DEFS[tp].cost, { fontFamily: FONT, fontSize: '15px', color: '#7a5c2e' }).setDepth(4);
       this.add.text(x + 88, y + 66, L.DEFS[tp].desc, { fontFamily: FONT, fontSize: '13px', color: '#80705a', wordWrap: { width: 112 } }).setDepth(4);
@@ -278,7 +309,7 @@ class ChooserScene extends Phaser.Scene {
   refreshChooser() {
     this.slotImgs.forEach((im, i) => {
       const tp = this.selected[i];
-      if (tp) { im.setTexture('icon_' + tp).setDisplaySize(tp === 'wallnut' ? 40 : 36, tp === 'wallnut' ? 48 : 43).setVisible(true); }
+      if (tp) { im.setTexture('pimg_' + tp); fitBox(this, im, 56, 54); im.setVisible(true); }
       else im.setVisible(false);
     });
     for (const c of this.cardGs) {
@@ -337,7 +368,7 @@ class GameScene extends Phaser.Scene {
     this.sunImgs = [];
     for (let i = 0; i < 26; i++) this.sunImgs.push(this.add.image(-100, -100, 'sun_token').setOrigin(0.5).setDisplaySize(55, 55).setVisible(false));
     this.pfx = this.add.graphics().setDepth(700);
-    this.ghost = this.add.image(-100, -100, 'plant_peashooter').setOrigin(0.5, 0.946).setDisplaySize(120, 130).setAlpha(0.55).setVisible(false).setDepth(850);
+    this.ghost = this.add.image(-100, -100, 'pimg_peashooter').setOrigin(0.5, 0.98).setAlpha(0.55).setVisible(false).setDepth(850);
 
     /* ---- top bar ---- */
     this.barStatic = this.add.graphics().setDepth(900);
@@ -381,11 +412,9 @@ class GameScene extends Phaser.Scene {
     this.packetCostTexts = [];
     this.loadout.forEach((tp, i) => {
       const r = L.packetRect(i);
-      const im = this.add.image(r.x + r.w / 2, r.y + r.h / 2, 'icon_' + tp).setOrigin(0.5, 0.833).setDepth(912);
-      const sc = tp === 'wallnut' ? 0.60 : 0.56;
-      const fr = this.textures.get('icon_' + tp).getSourceImage();
-      im.setDisplaySize(fr.width * 0.5 * sc, fr.height * 0.5 * sc);
-      im.y = r.y + (tp === 'potatomine' ? 50 : tp === 'cherrybomb' ? 44 : tp === 'wallnut' ? 57 : 53);
+      const im = this.add.image(r.x + r.w / 2, r.y + r.h / 2, 'pimg_' + tp).setOrigin(0.5, 0.98).setDepth(912);
+      fitBox(this, im, 57, 58);
+      im.y = r.y + 66;
       this.packetImgs.push(im);
       const mini = this.add.image(r.x + 11, r.y + r.h - 11, 'sun_small').setDisplaySize(13, 13).setDepth(913);
       const ct = this.add.text(r.x + 20, r.y + r.h - 6, String(L.DEFS[tp].cost), { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#332211' }).setOrigin(0, 1).setDepth(913);
@@ -583,9 +612,7 @@ class GameScene extends Phaser.Scene {
 
   /* ---------- per-frame sync ---------- */
   plantTexKey(p) {
-    if (p.type === 'potatomine' && !p.armed) return 'plant_potatomine_unarmed';
-    const alt = (Math.floor(this.S.levelTime * 0.9 + p.phase) % 2 === 1) || (p.type === 'chomper' && p.chewT > 0);
-    return 'plant_' + p.type + (alt ? '_alt' : '');
+    return 'pimg_' + p.type;
   }
   syncPlants() {
     const S = this.S;
@@ -596,22 +623,26 @@ class GameScene extends Phaser.Scene {
       seen.add(p);
       let e = this.plantSprites.get(p);
       if (!e) {
-        const spr = this.add.image(p.x, p.baseY + 7, 'plant_' + p.type).setOrigin(0.5, 0.946).setDisplaySize(120, 130);
+        const pd0 = plantDisp(this, p.type);
+        const spr = this.add.image(p.x, p.baseY + 2, 'pimg_' + p.type).setOrigin(0.5, 0.98).setDisplaySize(pd0.w, pd0.h);
         const sh = this.add.image(p.x, p.baseY + 3, 'shadow_blob').setOrigin(0.5, 0.5).setDisplaySize(52, 16).setAlpha(0.8);
         e = { spr, sh, type: p.type };
         this.plantSprites.set(p, e);
       }
       if (e.type !== p.type) {
         e.type = p.type;
-        e.spr.setTexture('plant_' + p.type).setDisplaySize(120, 130);
+        const pd1 = plantDisp(this, p.type);
+        e.spr.setTexture('pimg_' + p.type).setDisplaySize(pd1.w, pd1.h);
       }
       const key = this.plantTexKey(p);
       if (e.spr.texture.key !== key) e.spr.setTexture(key);
       const jumping = p.type === 'squash' && p.jumping;
       const gx = jumping ? p.x + p.jumpDX : p.x;
-      const gy = jumping ? p.baseY - p.jumpH + 7 : p.baseY + 7;
+      const gy = jumping ? p.baseY - p.jumpH + 2 : p.baseY + 2;
       const jx = p.hitT > 0 ? Math.sin(S.levelTime * 55 + p.phase) * 1.6 : 0;
       e.spr.setPosition(gx + jx, gy);
+      e.spr.setRotation(Math.sin(S.levelTime * 1.7 + p.phase) * 0.04);
+      if (p.recoil > 0) e.spr.x -= p.recoil * 4;
       e.spr.setDepth(r * 10 + (jumping ? 6 : 0));
       e.sh.setPosition(gx, p.baseY + 3);
       e.sh.setDepth(r * 10 - 1);
@@ -619,7 +650,11 @@ class GameScene extends Phaser.Scene {
       if (p.popT < 0.22) { const t = Math.min(1, p.popT / 0.22); k = 0.55 + 0.45 * (1 - Math.pow(1 - t, 3)); }
       if (p.type === 'cherrybomb' && p.fuse < 1) k *= 1 + 0.10 * Math.sin(S.levelTime * 28);
       if (p.type === 'sunflower' && p.glow > 0.4) k *= 1 + 0.05 * Math.sin(S.levelTime * 10);
-      e.spr.setDisplaySize(120 * k, 130 * k);
+      if (p.type === 'chomper' && p.chewT > 0) k *= 1 + 0.07 * Math.sin(S.levelTime * 9);
+      if (p.type === 'torchwood') k *= 1 + 0.02 * Math.sin(S.levelTime * 13 + p.phase);
+      const pd = plantDisp(this, p.type);
+      const ky = (p.type === 'potatomine' && !p.armed) ? 0.78 : 1;
+      e.spr.setDisplaySize(pd.w * k, pd.h * k * ky);
       if (p.hitT > 0.06) e.spr.setTint(0xff9a8a); else e.spr.clearTint();
       e.spr.setFlipX(p.type === 'squash' && p.lookDir < 0 && !jumping);
     }
@@ -628,11 +663,7 @@ class GameScene extends Phaser.Scene {
     }
   }
   zombieTex(z) {
-    if (z.state === 'dying' || z.state === 'thrown') return 'zom_' + z.type + '_a';
-    if (z.type === 'newspaper' && z.enraged) return 'zom_newspaper_rage';
-    if (z.eating && z.state === 'walk') return 'zom_' + z.type + '_eat';
-    if (z.type === 'pole' && !z.vaulted && z.state === 'walk') return Math.sin(z.animT) >= 0 ? 'zom_pole_run' : 'zom_pole_b';
-    return Math.sin(z.animT) >= 0 ? 'zom_' + z.type + '_a' : 'zom_' + z.type + '_b';
+    return 'zimg_' + z.type;
   }
   syncZombies() {
     const S = this.S;
@@ -640,10 +671,9 @@ class GameScene extends Phaser.Scene {
     for (const z of S.zombies) {
       seen.add(z.id);
       let e = this.zombieSprites.get(z.id);
-      const dims = ZOM_TEX[z.type];
       if (!e) {
-        const oy = (dims[1] - 16) / dims[1];
-        const spr = this.add.image(z.x, L.feetYOf(z.row) + 8, 'zom_' + z.type + '_a').setOrigin(0.5, oy).setDisplaySize(dims[0] / 2, dims[1] / 2);
+        const zd0 = zomDisp(this, z.type);
+        const spr = this.add.image(z.x, L.feetYOf(z.row) + 3, 'zimg_' + z.type).setOrigin(0.5, 0.98).setDisplaySize(zd0.w, zd0.h);
         const shW = z.type === 'gargantuar' ? 96 : z.type === 'imp' ? 32 : 52;
         const sh = this.add.image(z.x, L.feetYOf(z.row) + 3, 'shadow_blob').setOrigin(0.5, 0.5).setDisplaySize(shW, shW / 3).setAlpha(0.85);
         e = { spr, sh, type: z.type };
@@ -652,7 +682,7 @@ class GameScene extends Phaser.Scene {
       const key = this.zombieTex(z);
       if (e.spr.texture.key !== key) e.spr.setTexture(key);
       const feet = L.feetYOf(z.row);
-      let x = z.x, y = feet + 8, rot = 0, alpha = 1;
+      let x = z.x, y = feet + 3, rot = 0, alpha = 1;
       if (z.state === 'dying') {
         const t = Math.min(1, z.deathT);
         const ez = t * t * (3 - 2 * t);
@@ -662,10 +692,11 @@ class GameScene extends Phaser.Scene {
         x = z.throwX; y = z.throwY;
         rot = (L.clamp(z.throwT, 0, 1) - 0.4) * 3.2;
       } else {
-        if (z.state === 'vault') y -= Math.sin(L.clamp(z.vaultT, 0, 1) * Math.PI) * 56;
-        if (z.state === 'windup') rot = -0.05;
-        if (z.state === 'smash') rot = 0.13;
-        else if (!z.eating) rot = Math.sin(z.animT) * 0.035;
+        if (z.state === 'vault') { const vt = L.clamp(z.vaultT, 0, 1); y -= Math.sin(vt * Math.PI) * 56; rot = -0.3 * Math.sin(vt * Math.PI); }
+        else if (z.state === 'windup') rot = -0.05;
+        else if (z.state === 'smash') rot = 0.13;
+        else if (z.eating) rot = Math.sin(z.eatT * 2.2) * 0.07;
+        else { rot = Math.sin(z.animT) * 0.035; y -= Math.abs(Math.sin(z.animT)) * 3; }
       }
       e.spr.setPosition(x, y).setRotation(rot).setAlpha(alpha);
       e.spr.setDepth(z.row * 10 + 2);
@@ -833,7 +864,8 @@ class GameScene extends Phaser.Scene {
       this.hoverGfx.lineStyle(2.5, 0xffffff, 0.65);
       this.hoverGfx.strokeRect(x + 2, y + 2, CW - 4, CH - 4);
       if (this.selectedType && !occupied) {
-        this.ghost.setTexture('plant_' + this.selectedType).setPosition(L.cellCX(cell.c), L.feetYOf(cell.r) + 11).setVisible(true);
+        const gd = plantDisp(this, this.selectedType);
+        this.ghost.setTexture('pimg_' + this.selectedType).setDisplaySize(gd.w, gd.h).setPosition(L.cellCX(cell.c), L.feetYOf(cell.r) + 6).setVisible(true);
       } else this.ghost.setVisible(false);
     } else this.ghost.setVisible(false);
     // banner
@@ -877,7 +909,7 @@ class GameScene extends Phaser.Scene {
   }
 }
 
-window.__PVZ_Scenes = { TitleScene, AlmanacScene, ChooserScene, GameScene };
+window.__PVZ_Scenes = { BootScene, TitleScene, AlmanacScene, ChooserScene, GameScene };
 
 const config = {
   type: Phaser.AUTO,
@@ -885,7 +917,7 @@ const config = {
   width: W, height: H,
   backgroundColor: '#87b8d9',
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  scene: [TitleScene, AlmanacScene, ChooserScene, GameScene],
+  scene: [BootScene, TitleScene, AlmanacScene, ChooserScene, GameScene],
   render: { antialias: true },
 };
 window.__game = new Phaser.Game(config);

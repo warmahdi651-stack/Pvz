@@ -43,7 +43,7 @@ jobs:
         run: |
           mkdir -p android/app/src/main/assets
           cp index.html android/app/src/main/assets/index.html
-          cp -r game vendor android/app/src/main/assets/
+          cp -r game vendor img_keyed android/app/src/main/assets/
 
       - name: Generate Gradle wrapper
         working-directory: android
