@@ -45,3 +45,19 @@ python3 -m http.server 8000 --bind 0.0.0.0
 
 (Font links to Google Fonts are the only external request; the game still
 runs offline with fallback fonts.)
+
+## Android APK 📱
+
+The `android/` folder is a minimal WebView wrapper around the same
+`index.html` (landscape, immersive fullscreen, keep-screen-on). Every push
+triggers **`.github/workflows/build-apk.yml`**, which builds a debug-signed
+APK (`app-debug.apk`) and uploads it as the `PvZ-Remake-APK` artifact —
+download it from the workflow run and sideload it on your phone.
+
+To build locally you need JDK 17 + Android SDK 34:
+
+```bash
+cp index.html android/app/src/main/assets/index.html
+cd android && ./gradlew :app:assembleDebug
+# APK: android/app/build/outputs/apk/debug/app-debug.apk
+```
