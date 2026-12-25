@@ -37,15 +37,23 @@ jobs:
           path: dist/PvZ-Remake-Windows.exe
       - name: Commit exe back to the repo
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp dist/PvZ-Remake-Windows.exe PvZ-Remake-Windows.exe
+          set -x
+          ls -lh dist/
+          cp dist/PvZ-Remake-Windows.exe "$RUNNER_TEMP/PvZ-Remake-Windows.exe"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B arena/66005532-pvz
+          git fetch origin arena/66005532-pvz
+          git checkout -B arena/66005532-pvz origin/arena/66005532-pvz
+          cp "$RUNNER_TEMP/PvZ-Remake-Windows.exe" PvZ-Remake-Windows.exe
+          ls -lh PvZ-Remake-Windows.exe
           git add PvZ-Remake-Windows.exe
+          git status --short | head -5
           if git diff --cached --quiet; then
             echo "No exe changes to commit."
           else
             git commit -m "Built PvZ-Remake-Windows.exe (Electron portable) [skip ci]"
-            git push origin arena/66005532-pvz
+            git push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:arena/66005532-pvz || (git pull --rebase "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" arena/66005532-pvz && git push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:arena/66005532-pvz)
           fi
