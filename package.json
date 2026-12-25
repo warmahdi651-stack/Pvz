@@ -1,0 +1,34 @@
+{
+  "name": "pvz-remake",
+  "version": "1.0.0",
+  "description": "Plants vs Zombies remake built with Phaser 3 (web + Electron desktop + Android WebView)",
+  "main": "electron-main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win portable --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^31.7.0",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.pvz.remake",
+    "productName": "PvZ-Remake",
+    "artifactName": "PvZ-Remake-Windows.exe",
+    "compression": "maximum",
+    "removePackageScripts": true,
+    "files": [
+      "index.html",
+      "electron-main.js",
+      "game/**/*",
+      "vendor/**/*",
+      "img_keyed/**/*"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": ["portable"]
+    }
+  }
+}

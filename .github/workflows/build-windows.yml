@@ -1,0 +1,51 @@
+name: Build Windows test exe
+
+on:
+  push:
+    branches: [arena/66005532-pvz]
+    paths:
+      - 'index.html'
+      - 'game/**'
+      - 'vendor/**'
+      - 'img_keyed/**'
+      - 'electron-main.js'
+      - 'package.json'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build portable Windows exe
+        run: npx electron-builder --win portable --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Upload exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PvZ-Remake-Windows
+          path: dist/PvZ-Remake-Windows.exe
+      - name: Commit exe back to the repo
+        shell: bash
+        run: |
+          cp dist/PvZ-Remake-Windows.exe PvZ-Remake-Windows.exe
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B arena/66005532-pvz
+          git add PvZ-Remake-Windows.exe
+          if git diff --cached --quiet; then
+            echo "No exe changes to commit."
+          else
+            git commit -m "Built PvZ-Remake-Windows.exe (Electron portable) [skip ci]"
+            git push origin arena/66005532-pvz
+          fi
