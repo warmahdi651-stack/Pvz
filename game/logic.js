@@ -56,6 +56,18 @@ const ZDEF = {
   imp:         { hp: 180,  speed: 28,   accHp: 0,    reach: 22, hitW: 15 },
 };
 
+const PLANT_UNLOCK_LEVEL = { torchwood: 2, cabbagepult: 3, squash: 4 };
+function levelPlantUnlocks(level) {
+  const order = DEFAULT_LOADOUT.concat(['torchwood', 'cabbagepult', 'squash']);
+  return order.filter(t => level >= (PLANT_UNLOCK_LEVEL[t] || 1));
+}
+function levelZombiePool(level) {
+  return ZOMBIE_ORDER.filter(t => t !== 'imp' &&
+    (level >= 5 || t === 'basic' || t === 'flag' || t === 'cone' || t === 'newspaper' ||
+     (level >= 2 && (t === 'pole' || t === 'bucket')) ||
+     (level >= 3 && t === 'football') ||
+     (level >= 4 && t === 'gargantuar')));
+}
 function makePlant(S, type, row, col, opts) {
   opts = opts || {}; const def = DEFS[type];
   return { type, row, col, x: cellCX(col), baseY: feetYOf(row) + 4,
@@ -72,7 +84,7 @@ function makeZombie(S, type, row, x, opts) {
   opts = opts || {}; const d = ZDEF[type];
   return { id: ++S.zombieIdSeq, type, row, x,
     hp: d.hp, maxHp: d.hp, accHp: d.accHp, accMax: d.accHp,
-    speed: d.speed, reach: d.reach, hitW: d.hitW,
+    speed: d.speed * (S.speedMul || 1), reach: d.reach, hitW: d.hitW,
     slowed: opts.slowed || 0, animT: Math.random() * 10, eatT: Math.random() * 10,
     eating: false, target: null, state: opts.state || 'walk', stateT: 0,
     vaultT: 0, vaulted: type !== 'pole',
@@ -90,44 +102,57 @@ function pickType(weights) {
   for (const [t, w] of weights) { acc += w; if (r < acc) return t; }
   return weights[weights.length - 1][0];
 }
-function buildSchedule(S) {
+function buildSchedule(S, level) {
+  const LV = level || 1;
+  const density = [0.55, 0.72, 0.86, 0.90, 0.90][LV - 1] || 1;
+  const poolOk = t => t !== 'imp' && levelZombiePool(LV).indexOf(t) >= 0;
+  const wpick = pairs => {
+    const w = pairs.filter(p => poolOk(p[0]));
+    let tot = 0; for (const p of w) tot += p[1];
+    let r = Math.random() * tot;
+    for (const p of w) { r -= p[1]; if (r <= 0) return p[0]; }
+    return w[w.length - 1][0];
+  };
   S.schedule = []; S.flagFractions = [];
   const add = (t, type, row, x, opts) => S.schedule.push({ t, type, row, x, opts: opts || {} });
   add(20, 'basic', 2, undefined, { warn: true });
   let t = 30;
   while (t < 92) {
     const w = t < 70 ? [['basic', 0.8], ['cone', 0.2]] : [['basic', 0.55], ['cone', 0.25], ['newspaper', 0.20]];
-    add(t, pickType(w), irand(0, 4)); t += rand(8, 13);
+    add(t, wpick(w), irand(0, 4)); t += rand(8, 13) / density;
   }
   S.flagFractions.push(S.schedule.length);
   add(115, 'flag', irand(0, 4), undefined, { banner: true });
   let ht = 115;
-  for (let i = 1; i < 9; i++) { ht += rand(0.9, 1.7); add(ht, pickType([['basic', 0.5], ['cone', 0.25], ['newspaper', 0.25]]), irand(0, 4)); }
+  const wave1 = Math.max(5, Math.round(8 * density));
+  for (let i = 1; i <= wave1; i++) { ht += rand(0.9, 1.7); add(ht, wpick([['basic', 0.5], ['cone', 0.25], ['newspaper', 0.25]]), irand(0, 4)); }
   t = 132;
   while (t < 188) {
-    const w = [['basic', 0.38], ['cone', 0.25], ['newspaper', 0.15], ['bucket', 0.10], ['pole', t > 128 ? 0.12 : 0.0]];
-    add(t, pickType(w), irand(0, 4)); t += rand(5, 9);
+    add(t, wpick([['basic', 0.38], ['cone', 0.25], ['newspaper', 0.15], ['bucket', 0.10], ['pole', 0.12]]), irand(0, 4)); t += rand(5, 9) / density;
   }
   S.flagFractions.push(S.schedule.length);
   add(192, 'flag', irand(0, 4), undefined, { banner: true });
   ht = 192;
-  for (let i = 1; i < 14; i++) { ht += rand(0.8, 1.5); add(ht, pickType([['basic', 0.3], ['cone', 0.24], ['newspaper', 0.15], ['bucket', 0.14], ['pole', 0.1], ['football', 0.07]]), irand(0, 4)); }
+  const wave2 = Math.max(7, Math.round(13 * density));
+  for (let i = 1; i <= wave2; i++) { ht += rand(0.8, 1.5); add(ht, wpick([['basic', 0.3], ['cone', 0.24], ['newspaper', 0.15], ['bucket', 0.14], ['pole', 0.1], ['football', 0.07]]), irand(0, 4)); }
   t = 214;
-  while (t < 270) { add(t, pickType([['basic', 0.3], ['cone', 0.22], ['newspaper', 0.13], ['bucket', 0.15], ['pole', 0.1], ['football', 0.1]]), irand(0, 4)); t += rand(4.5, 8); }
+  while (t < 270) { add(t, wpick([['basic', 0.3], ['cone', 0.22], ['newspaper', 0.13], ['bucket', 0.15], ['pole', 0.1], ['football', 0.1]]), irand(0, 4)); t += rand(4.5, 8) / density; }
   S.flagFractions.push(S.schedule.length);
   add(282, 'flag', irand(0, 4), undefined, { banner: true });
   ht = 282;
-  for (let i = 1; i < 17; i++) {
+  const wave3 = Math.max(9, Math.round(16 * density));
+  for (let i = 1; i <= wave3; i++) {
     ht += rand(0.7, 1.4);
-    if (i === 8 || i === 14) add(ht, 'gargantuar', irand(0, 4));
-    add(ht, pickType([['basic', 0.26], ['cone', 0.2], ['newspaper', 0.12], ['bucket', 0.16], ['pole', 0.12], ['football', 0.14]]), irand(0, 4));
+    if (LV >= 5 && (i === 8 || i === 14) || LV === 4 && i === 8) add(ht, 'gargantuar', irand(0, 4));
+    add(ht, wpick([['basic', 0.26], ['cone', 0.2], ['newspaper', 0.12], ['bucket', 0.16], ['pole', 0.12], ['football', 0.14]]), irand(0, 4));
   }
   S.totalPlanned = S.schedule.length;
   S.flagFractions = S.flagFractions.map(i => i / S.totalPlanned);
   S.scheduleIdx = 0;
 }
-function createState(types) {
+function createState(types, level) {
   const S = {
+    level: level || 1, speedMul: (level || 1) >= 5 ? 1.02 : 1, sunsCollected: 0,
     loadout: (types || DEFAULT_LOADOUT).slice(),
     grid: Array.from({ length: ROWS }, () => Array(COLS).fill(null)),
     zombies: [], peas: [], lobbed: [], suns: [], droppedPoles: [],
@@ -138,7 +163,7 @@ function createState(types) {
     skySunTimer: 4, groanTimer: 9, zombieIdSeq: 0, sunIdSeq: 0, events: [],
   };
   PLANT_ORDER.forEach(tp => { S.cooldowns[tp] = 0; });
-  buildSchedule(S);
+  buildSchedule(S, S.level);
   return S;
 }
 function ev(S, k, extra) { S.events.push(Object.assign({ k }, extra || {})); }
@@ -284,7 +309,7 @@ function update(S, dt) {
       const hasTarget = S.zombies.some(z => z.row === r && z.state !== 'dying' && z.state !== 'thrown' && z.x > p.x && z.x < W + 40);
       const firePea = () => {
         const hp = headPos(S, p);
-        S.peas.push({ x: hp.x + 42, y: hp.y - 2, row: r, type: p.type === 'snowpea' ? 'snow' : 'pea', fire: false, prevX: hp.x + 42, baseY: hp.y - 2 });
+        S.peas.push({ x: hp.x + 34, y: hp.y - 2, row: r, type: p.type === 'snowpea' ? 'snow' : 'pea', fire: false, prevX: hp.x + 34, baseY: hp.y - 2 });
         p.recoil = 1; ev(S, 'sfx', { name: 'shoot' });
       };
       if (hasTarget) {
@@ -442,7 +467,7 @@ function update(S, dt) {
         z.impThrown = true;
         const imp = makeZombie(S, 'imp', z.row, z.x - 50);
         imp.state = 'thrown'; imp.throwT = 0; imp.fromX = z.x - 46;
-        imp.toX = clamp(z.x - rand(210, 350), GX + 56, GRID_R - 16);
+        imp.toX = clamp(z.x - rand(150, 240), GX + 220, GRID_R - 16);
         S.zombies.push(imp); S.spawnedCount++;
         ev(S, 'sfx', { name: 'impThrow' });
       }
@@ -528,7 +553,7 @@ function update(S, dt) {
       const mx = (s.fromX + tx) / 2, my = Math.min(s.fromY, ty) - 90;
       s.x = lerp(lerp(s.fromX, mx, e), lerp(tx, mx, e), e);
       s.y = lerp(lerp(s.fromY, my, e), lerp(ty, my, e), e);
-      if (s.collectT >= 1) { S.sunCount += s.value; S.sunPulse = 1; ev(S, 'sfx', { name: 'sun' }); S.suns.splice(i, 1); continue; }
+      if (s.collectT >= 1) { S.sunCount += s.value; S.sunPulse = 1; S.sunsCollected++; ev(S, 'sfx', { name: 'sun' }); S.suns.splice(i, 1); continue; }
     }
   }
 
@@ -542,6 +567,7 @@ const api = {
   packetRect, clamp, lerp, rand, irand, cellCX, cellCY, feetYOf, colAtX,
   DEFS, PLANT_ORDER, DEFAULT_LOADOUT, ZOMBIE_ORDER, ZOMBIE_INFO, ZDEF,
   createState, makePlant, makeZombie, spawnZombie, tryPlant, shovelPlant,
+  levelPlantUnlocks, levelZombiePool, PLANT_UNLOCK_LEVEL,
   collectSun, createSun, damageZombie, update,
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;

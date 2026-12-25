@@ -37,6 +37,10 @@ function fitH(scene, img, h) { const s = texWH(scene, img.texture.key); img.setD
 function fitBox(scene, img, mw, mh) { const s = texWH(scene, img.texture.key); const sc = Math.min(mw / s.w, mh / s.h); img.setDisplaySize(s.w * sc, s.h * sc); return img; }
 function plantDisp(scene, tp) { const s = texWH(scene, 'pimg_' + tp); const h = PLANT_H[tp] || 108; return { w: h * s.w / s.h, h }; }
 function zomDisp(scene, tp) { const s = texWH(scene, 'zimg_' + tp); const h = ZOM_H[tp] || 126; return { w: h * s.w / s.h, h }; }
+function zomDispKey(scene, key, tp) { const s = texWH(scene, key); const h = ZOM_H[tp] || 126; return { w: h * s.w / s.h, h }; }
+function plantDispKey(scene, key, tp) { const s = texWH(scene, key); const h = PLANT_H[tp] || 108; return { w: h * s.w / s.h, h }; }
+function faNum(n) { return String(n).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[+d]); }
+function buzz(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) { /* unsupported */ } }
 function hexNum(css) { return parseInt(String(css).replace('#', ''), 16) || 0xffffff; }
 function makeButton(scene, x, y, w, label, cb, opts) {
   opts = opts || {};
@@ -117,7 +121,7 @@ const Sfx = {
       case 'plant': this.tone(200, 90, 0.12, 'triangle', 0.20); this.noise(0.06, 0.10, 500); break;
       case 'shovel': this.noise(0.12, 0.16, 1200, 'bandpass'); this.tone(320, 120, 0.10, 'triangle', 0.12); break;
       case 'pop': this.tone(600, 960, 0.08, 'sine', 0.12); break;
-      case 'sun': this.tone(880, 1320, 0.14, 'sine', 0.12); this.tone(1320, 1760, 0.18, 'sine', 0.08, 0.05); break;
+      case 'sun': { const nw = performance.now(); this.sunStreak = (nw - (this.lastSunT || 0) < 1200) ? Math.min((this.sunStreak || 0) + 1, 8) : 0; this.lastSunT = nw; const m = Math.pow(2, this.sunStreak / 12); this.tone(880 * m, 1320 * m, 0.14, 'sine', 0.12); this.tone(1320 * m, 1760 * m, 0.18, 'sine', 0.08, 0.05); break; }
       case 'shoot': if (!this.throttle('shoot', 55)) { this.tone(520, 280, 0.06, 'square', 0.045); } break;
       case 'splat': if (!this.throttle('splat', 60)) { this.noise(0.07, 0.10, 900); this.tone(180, 90, 0.07, 'triangle', 0.08); } break;
       case 'splatS': this.noise(0.20, 0.22, 600); this.tone(130, 40, 0.22, 'sine', 0.25); break;
@@ -133,6 +137,7 @@ const Sfx = {
       case 'vaultStart': case 'vault': this.noise(0.20, 0.12, 600, 'bandpass', 0, 2400); break;
       case 'whoosh': this.noise(0.18, 0.12, 500, 'bandpass', 0, 1800); break;
       case 'mower': this.tone(75, 170, 0.45, 'sawtooth', 0.14); this.noise(0.35, 0.10, 900); break;
+      case 'mowerChug': this.tone(95, 55, 0.07, 'square', 0.05); this.noise(0.05, 0.04, 500); break;
       case 'arm': this.tone(420, 840, 0.10, 'sine', 0.12); break;
       case 'squashJump': this.tone(300, 720, 0.15, 'sine', 0.12); break;
       case 'impThrow': this.noise(0.25, 0.14, 700, 'bandpass', 0, 200); this.tone(700, 200, 0.3, 'sine', 0.08); break;
@@ -142,15 +147,88 @@ const Sfx = {
     }
   }
 };
-window.addEventListener('pointerdown', () => Sfx.init(), { passive: true });
+window.addEventListener('pointerdown', () => { Sfx.init(); Music.ensure(); }, { passive: true });
+
+/* ================= settings (persisted) + background music ================= */
+function storeGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+function storeSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* storage unavailable */ } }
+const SETTINGS = { sound: storeGet('pvz_sound', '1') !== '0', music: storeGet('pvz_music', '1') !== '0' };
+Sfx.muted = !SETTINGS.sound;
+function setSound(on) { SETTINGS.sound = on; Sfx.muted = !on; storeSet('pvz_sound', on ? '1' : '0'); }
+function setMusic(on) { SETTINGS.music = on; storeSet('pvz_music', on ? '1' : '0'); if (on) Music.start(); else Music.stop(); }
+function unlockedLevel() { return Math.min(5, Math.max(1, parseInt(storeGet('pvz_unlocked_level', '1'), 10) || 1)); }
+function completedSet() { return new Set(storeGet('pvz_completed', '').split(',').filter(Boolean)); }
+function markLevelComplete(level) {
+  storeSet('pvz_unlocked_level', String(Math.min(5, Math.max(unlockedLevel(), level + 1))));
+  const done = completedSet(); done.add(String(level));
+  storeSet('pvz_completed', Array.from(done).join(','));
+}
+const Music = {
+  started: false, timer: null, step: 0, nextNote: 0, gain: null, melIdx: 2,
+  ensure() { if (SETTINGS.music) this.start(); },
+  start() {
+    if (this.started) { if (this.gain) this.gain.gain.value = 0.45; return; }
+    Sfx.init(); if (!Sfx.ctx) return;
+    const ctx = Sfx.ctx;
+    this.gain = ctx.createGain(); this.gain.gain.value = 0.45; this.gain.connect(ctx.destination);
+    this.started = true; this.nextNote = ctx.currentTime + 0.15; this.step = 0;
+    this.timer = setInterval(() => this.schedule(), 120);
+  },
+  stop() { if (this.gain) this.gain.gain.value = 0; },
+  toneAt(freq, t, dur, type, vol) {
+    const ctx = Sfx.ctx; if (!ctx || !this.gain) return;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.001, vol), t + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(this.gain);
+    o.start(t); o.stop(t + dur + 0.05);
+  },
+  schedule() {
+    if (!this.started || !SETTINGS.music || !Sfx.ctx) return;
+    const beat = 0.66;
+    if (this.nextNote < Sfx.ctx.currentTime) this.nextNote = Sfx.ctx.currentTime + 0.05;
+    while (this.nextNote < Sfx.ctx.currentTime + 0.4) {
+      this.playStep(this.step, this.nextNote);
+      this.nextNote += beat; this.step++;
+    }
+  },
+  playStep(step, t) {
+    const chords = [[220, 261.63, 329.63], [174.61, 220, 261.63], [196, 246.94, 293.66], [164.81, 196, 246.94]];
+    const chord = chords[Math.floor(step / 4) % 4];
+    if (step % 4 === 0) for (const f of chord) this.toneAt(f, t, 2.6, 'triangle', 0.045);
+    if (step % 4 === 2) for (const f of chord) this.toneAt(f * 2, t, 1.1, 'sine', 0.016);
+    if (Math.random() < 0.74) {
+      const scale = [0, 2, 4, 7, 9, 12, 14, 16];
+      const f = chord[0] * 2 * Math.pow(2, scale[this.melIdx] / 12);
+      this.toneAt(f, t, 0.55, 'sine', 0.05);
+    }
+    if (Math.random() < 0.55) {
+      this.melIdx = Math.max(0, Math.min(7, this.melIdx + (Math.random() < 0.5 ? -1 : 1)));
+    }
+  },
+};
 
 /* ================= Boot scene: load real sprite images ================= */
 class BootScene extends Phaser.Scene {
   constructor() { super('Boot'); }
   preload() {
     for (const tp of L.PLANT_ORDER) this.load.image('pimg_' + tp, 'img_keyed/' + tp + '.png');
-    for (const tp of ZOMBIE_TYPES) this.load.image('zimg_' + tp, 'img_keyed/z_' + tp + '.png');
+    for (const tp of ZOMBIE_TYPES) {
+      this.load.image('zimg_' + tp, 'img_keyed/z_' + tp + '.png');
+      this.load.image('zimg_' + tp + '_b', 'img_keyed/z_' + tp + '_b.png');
+    }
+    this.load.image('zimg_newspaper_rage', 'img_keyed/z_newspaper_rage.png');
     this.load.image('lawn_photo', 'img_keyed/lawn_bg.jpg');
+    // loading screen (drawn while assets stream in)
+    this.add.rectangle(0, 0, W, H, 0x1d3310).setOrigin(0, 0);
+    this.add.text(W / 2, 250, 'PLANTS vs ZOMBIES', { fontFamily: FONT, fontSize: '34px', fontStyle: 'bold', color: '#8fe35a' }).setOrigin(0.5).setStroke('#1d2a10', 6);
+    this.add.text(W / 2, 292, 'در حال بارگذاری…', { fontFamily: FONT, fontSize: '20px', fontStyle: 'bold', color: '#f3e5b8' }).setOrigin(0.5);
+    this.add.rectangle(W / 2 - 210, 332, 420, 18, 0x0a1406).setOrigin(0, 0.5).setStrokeStyle(2, 0xf3e5b8);
+    this._loadBar = this.add.rectangle(W / 2 - 208, 332, 416, 12, 0x7ec850).setOrigin(0, 0.5);
+    this._loadBar.scaleX = 0.001;
+    this.load.on('progress', (v) => { if (this._loadBar) this._loadBar.scaleX = Math.max(0.001, v); });
   }
   create() {
     ensureBaked(this);
@@ -165,6 +243,13 @@ class TitleScene extends Phaser.Scene {
     ensureBaked(this);
     this.add.image(W / 2, H / 2, 'lawn_photo').setDisplaySize(W, H).setDepth(0);
     this.add.rectangle(0, 0, W, H, 0x0a1406, 0.38).setOrigin(0, 0).setDepth(1);
+    for (let i = 0; i < 3; i++) {
+      const cg = this.add.graphics().setDepth(2).setAlpha(0.55);
+      const cx = 130 + i * 370, cy = 36 + i * 20;
+      cg.fillStyle(0xffffff, 0.8);
+      cg.fillEllipse(cx, cy, 118, 32); cg.fillEllipse(cx - 36, cy + 6, 72, 24); cg.fillEllipse(cx + 40, cy + 6, 80, 26); cg.fillCircle(cx - 6, cy - 12, 20);
+      this.tweens.add({ targets: cg, x: 70, duration: 24000 + i * 8000, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    }
 
     const t1 = shadowedText(this, W / 2, 92, 'PLANTS', 72, '#8fe35a', 10);
     const t2 = shadowedText(this, W / 2, 148, '- vs -', 34, '#ffd94d', 10);
@@ -174,6 +259,16 @@ class TitleScene extends Phaser.Scene {
 
     const pea = this.add.image(228, 472, 'pimg_peashooter').setOrigin(0.5, 0.98).setDepth(5);
     fitH(this, pea, 168);
+    this._peaImg = pea;
+    this._titlePeas = [];
+    for (let i = 0; i < 3; i++) {
+      const pim = this.add.image(300 + i * 150, 350, 'pea').setOrigin(0.5).setDisplaySize(19, 19).setDepth(5);
+      this._titlePeas.push(pim);
+    }
+    const walker = this.add.image(W + 90, 548, 'zimg_basic').setOrigin(0.5, 0.98).setDepth(3);
+    fitH(this, walker, 138);
+    this._walker = walker;
+    this.tweens.add({ targets: walker, x: -90, duration: 18000, repeat: -1, ease: 'None' });
     this.tweens.add({ targets: pea, y: 462, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
     const zom = this.add.image(742, 488, 'zimg_basic').setOrigin(0.5, 0.98).setDepth(5);
     fitH(this, zom, 208);
@@ -182,10 +277,11 @@ class TitleScene extends Phaser.Scene {
     fitH(this, garg, 218);
     this.tweens.add({ targets: garg, y: 488, duration: 1200, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
 
-    makeButton(this, W / 2, 338, 330, '▶  ماجراجویی', () => this.scene.start('Chooser'), { fontSize: 26, bg: '#b83a1e' });
-    makeButton(this, W / 2, 408, 330, 'آلبوم گیاهان و زامبی‌ها', () => this.scene.start('Almanac'), { fontSize: 22 });
-    makeButton(this, W / 2, 472, 330, 'راهنما', () => { this.helpBox.setVisible(!this.helpBox.visible); }, { fontSize: 22 });
-    shadowedText(this, W / 2, 578, 'کلیک = کاشت و جمع‌کردن خورشید  •  کلیدهای ۱ تا ۸ = انتخاب بذر  •  S = بیل  •  Space = منو', 16, '#e8f2d0', 10);
+    makeButton(this, W / 2, 318, 330, '▶  ماجراجویی', () => this.scene.start('LevelMap'), { fontSize: 26, bg: '#b83a1e' });
+    makeButton(this, W / 2, 384, 330, 'آلبوم گیاهان و زامبی‌ها', () => this.scene.start('Almanac'), { fontSize: 22 });
+    makeButton(this, W / 2, 450, 330, 'تنظیمات', () => { this.settingsBox.setVisible(true); this.helpBox.setVisible(false); }, { fontSize: 22 });
+    makeButton(this, W / 2, 516, 330, 'راهنما', () => { this.helpBox.setVisible(!this.helpBox.visible); this.settingsBox.setVisible(false); }, { fontSize: 22 });
+    shadowedText(this, W / 2, 576, 'لمسی: خورشید = جمع  •  بذر چپ + خانهٔ چمن = کاشت  •  بیل و MENU بالا', 16, '#e8f2d0', 10);
 
     // help panel
     const box = this.add.container(0, 0).setDepth(100).setVisible(false);
@@ -196,11 +292,11 @@ class TitleScene extends Phaser.Scene {
     box.add(g);
     const lines = [
       ['راهنمای بازی', 26, '#7a3b00'],
-      ['روی خورشیدهای افتاده کلیک کن تا جمع شوند؛ آفتابگردون هم خورشید تولید می‌کند.', 18, '#332211'],
-      ['یک بذر را از نوار بالا انتخاب کن، بعد روی خانهٔ چمن کلیک کن تا کاشته شود.', 18, '#332211'],
-      ['کلیدهای ۱ تا ۸ انتخاب بذر • S بیل • راست‌کلیک یا Esc لغو • Space منو', 18, '#332211'],
-      ['موج‌های بزرگ زامبی را در نوار پیشرفت پایین صفحه ببین.', 18, '#332211'],
-      ['اگر زامبی از سمت چپ چمن رد شود، چمن‌زن به کار می‌افتد؛', 18, '#332211'],
+      ['خورشیدهای روی چمن را لمس کن تا جمع شوند؛ آفتابگردون هم خورشید می‌سازد.', 18, '#332211'],
+      ['بذر را از ستون چپ لمس کن (یا بکش) و روی خانهٔ چمن رها کن تا کاشته شود.', 18, '#332211'],
+      ['بیل بالای صفحه گیاه را برمی‌دارد. MENU منوی توقف است.', 18, '#332211'],
+      ['موج‌های بزرگ را در نوار پیشرفت بالای صفحه ببین.', 18, '#332211'],
+      ['اگر زامبی از سمت چپ چمن رد شود، چمن‌زن نجاتت می‌دهد؛', 18, '#332211'],
       ['اگر زامبی دیگری رد شود، بازی تمام است. از خانه‌ات محافظت کن!', 18, '#332211'],
     ];
     lines.forEach((ln, i) => {
@@ -210,12 +306,262 @@ class TitleScene extends Phaser.Scene {
     const back = makeButton(this, W / 2, 436, 200, 'بستن', () => box.setVisible(false), { fontSize: 20 });
     back.setDepth(101); box.add(back);
     this.helpBox = box;
+
+    // settings panel
+    const sbox = this.add.container(0, 0).setDepth(100).setVisible(false);
+    const sg = this.add.graphics();
+    sg.fillStyle(0x1c1408, 0.88); sg.fillRect(0, 0, W, H);
+    sg.fillStyle(0xf3e5b8); sg.fillRoundedRect(280, 150, 400, 300, 18);
+    sg.lineStyle(4, 0x7a5c2e); sg.strokeRoundedRect(280, 150, 400, 300, 18);
+    sbox.add(sg);
+    const st = this.add.text(W / 2, 198, 'تنظیمات', { fontFamily: FONT, fontSize: '28px', fontStyle: 'bold', color: '#7a3b00' }).setOrigin(0.5);
+    sbox.add(st);
+    this.titleSoundBtn = makeButton(this, W / 2, 262, 260, '', () => { setSound(!SETTINGS.sound); this.refreshTitleSettings(); }, { fontSize: 21 });
+    this.titleSoundBtn.setDepth(101); sbox.add(this.titleSoundBtn);
+    this.titleMusicBtn = makeButton(this, W / 2, 322, 260, '', () => { setMusic(!SETTINGS.music); this.refreshTitleSettings(); }, { fontSize: 21 });
+    this.titleMusicBtn.setDepth(101); sbox.add(this.titleMusicBtn);
+    const sback = makeButton(this, W / 2, 392, 200, 'بستن', () => sbox.setVisible(false), { fontSize: 20 });
+    sback.setDepth(101); sbox.add(sback);
+    this.settingsBox = sbox;
+    this.refreshTitleSettings();
+  }
+  refreshTitleSettings() {
+    if (this.titleSoundBtn) this.titleSoundBtn.setText(SETTINGS.sound ? 'صدا: روشن' : 'صدا: خاموش');
+    if (this.titleMusicBtn) this.titleMusicBtn.setText(SETTINGS.music ? 'موسیقی: روشن' : 'موسیقی: خاموش');
+  }
+  update(time) {
+    if (this._titlePeas && this._peaImg) {
+      for (const pim of this._titlePeas) {
+        pim.x += 3.4;
+        pim.y = this._peaImg.y - 124;
+        if (pim.x > W + 26) pim.x = this._peaImg.x + 66;
+      }
+    }
+    if (this._walker) {
+      this._walker.setTexture(Math.floor(time / 430) % 2 === 0 ? 'zimg_basic' : 'zimg_basic_b');
+    }
   }
 }
 
 /* ================= Almanac scene ================= */
+const ZLABEL = { basic: 'Zombie', flag: 'Flag Zombie', cone: 'Conehead', newspaper: 'Newspaper', pole: 'Pole Vaulting', bucket: 'Buckethead', football: 'Football', gargantuar: 'Gargantuar', imp: 'Imp' };
 class AlmanacScene extends Phaser.Scene {
   constructor() { super('Almanac'); }
+  create() {
+    ensureBaked(this);
+    this.tab = 'plants';
+    this.add.image(W / 2, H / 2, 'lawn_photo').setDisplaySize(W, H).setAlpha(0.5).setDepth(0);
+    this.add.rectangle(0, 0, W, H, 0x0a1406, 0.35).setOrigin(0, 0).setDepth(1);
+    const g = this.add.graphics().setDepth(2);
+    g.fillStyle(0xf3e5b8, 0.97); g.fillRoundedRect(24, 18, W - 48, H - 36, 16);
+    g.lineStyle(4, 0x7a5c2e); g.strokeRoundedRect(24, 18, W - 48, H - 36, 16);
+    shadowedText(this, W / 2, 48, 'آلبوم مهاجمان و مدافعان', 30, '#7a3b00', 3);
+    makeButton(this, 86, 48, 116, 'بازگشت', () => this.scene.start('Title'), { fontSize: 18 });
+    this.tabPlantBtn = makeButton(this, 336, 94, 190, 'گیاهان', () => { this.tab = 'plants'; this.buildTab(); }, { fontSize: 21 });
+    this.tabZomBtn = makeButton(this, 546, 94, 190, 'زامبی‌ها', () => { this.tab = 'zombies'; this.buildTab(); }, { fontSize: 21 });
+    this.content = this.add.container(0, 0).setDepth(3);
+    this.buildDetail();
+    this.buildTab();
+  }
+  refreshTabs() {
+    if (this.tabPlantBtn) this.tabPlantBtn.style.setBackgroundColor(this.tab === 'plants' ? '#b83a1e' : '#6e4a26');
+    if (this.tabZomBtn) this.tabZomBtn.style.setBackgroundColor(this.tab === 'zombies' ? '#b83a1e' : '#6e4a26');
+  }
+  buildTab() {
+    this.refreshTabs();
+    for (const ch of this.content.list.slice()) ch.destroy();
+    if (this.tab === 'plants') this.buildPlantGrid(); else this.buildZombieGrid();
+  }
+  buildPlantGrid() {
+    L.PLANT_ORDER.forEach((tp, i) => {
+      const def = L.DEFS[tp];
+      const col = i % 4, row = (i / 4) | 0;
+      const x = 44 + col * 228, y = 122 + row * 120;
+      const card = this.add.graphics();
+      card.fillStyle(0xfff6d8); card.fillRoundedRect(x, y, 214, 110, 10);
+      card.lineStyle(2.5, 0xa8843c); card.strokeRoundedRect(x, y, 214, 110, 10);
+      this.content.add(card);
+      const icon = this.add.image(x + 52, y + 96, 'pimg_' + tp).setOrigin(0.5, 0.98).setDepth(4);
+      fitBox(this, icon, 86, 84);
+      this.content.add(icon);
+      const name = this.add.text(x + 96, y + 12, def.fa, { fontFamily: FONT, fontSize: '19px', fontStyle: 'bold', color: '#4a2c08' }).setDepth(4);
+      const en = this.add.text(x + 96, y + 36, def.label, { fontFamily: FONT, fontSize: '12px', color: '#8a7a5a' }).setDepth(4);
+      const desc = this.add.text(x + 96, y + 54, def.desc, { fontFamily: FONT, fontSize: '14px', color: '#5a4632', wordWrap: { width: 112 } }).setDepth(4);
+      const sun = this.add.image(x + 104, y + 98, 'sun_small').setDisplaySize(15, 15).setDepth(4);
+      const cost = this.add.text(x + 116, y + 98, String(def.cost), { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#b06a00' }).setOrigin(0, 0.5).setDepth(4);
+      this.content.add([name, en, desc, sun, cost]);
+      const zone = this.add.zone(x + 107, y + 55, 214, 110).setInteractive({ useHandCursor: true }).setDepth(5);
+      zone.on('pointerdown', () => { Sfx.play('click'); this.openDetail('plant', tp); });
+      this.content.add(zone);
+    });
+  }
+  buildZombieGrid() {
+    ZOMBIE_TYPES.forEach((tp, i) => {
+      const col = i % 5, row = (i / 5) | 0;
+      const x = 40 + col * 182, y = 126 + row * 188;
+      const card = this.add.graphics();
+      card.fillStyle(0xe8e2d0); card.fillRoundedRect(x, y, 170, 172, 10);
+      card.lineStyle(2.5, 0x8a8474); card.strokeRoundedRect(x, y, 170, 172, 10);
+      this.content.add(card);
+      const icon = this.add.image(x + 85, y + 126, 'zimg_' + tp).setOrigin(0.5, 0.98).setDepth(4);
+      fitBox(this, icon, 132, 108);
+      this.content.add(icon);
+      const name = this.add.text(x + 85, y + 140, L.ZOMBIE_INFO[tp].fa, { fontFamily: FONT, fontSize: '17px', fontStyle: 'bold', color: '#3a3428' }).setOrigin(0.5).setDepth(4);
+      this.content.add(name);
+      const zone = this.add.zone(x + 85, y + 86, 170, 172).setInteractive({ useHandCursor: true }).setDepth(5);
+      zone.on('pointerdown', () => { Sfx.play('click'); this.openDetail('zombie', tp); });
+      this.content.add(zone);
+    });
+  }
+  buildDetail() {
+    const box = this.add.container(0, 0).setDepth(100).setVisible(false);
+    const dim = this.add.rectangle(0, 0, W, H, 0x060a04, 0.72).setOrigin(0, 0).setInteractive();
+    box.add(dim);
+    const g = this.add.graphics();
+    g.fillStyle(0xf3e5b8); g.fillRoundedRect(250, 62, 460, 476, 18);
+    g.lineStyle(4, 0x7a5c2e); g.strokeRoundedRect(250, 62, 460, 476, 18);
+    box.add(g);
+    this.detailImg = this.add.image(W / 2, 344, 'pimg_sunflower').setOrigin(0.5, 0.98);
+    box.add(this.detailImg);
+    this.tweens.add({ targets: this.detailImg, y: 332, duration: 750, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    this.detailName = this.add.text(W / 2, 104, '', { fontFamily: FONT, fontSize: '29px', fontStyle: 'bold', color: '#7a3b00' }).setOrigin(0.5);
+    this.detailSub = this.add.text(W / 2, 140, '', { fontFamily: FONT, fontSize: '15px', color: '#8a7a5a' }).setOrigin(0.5);
+    this.detailDesc = this.add.text(W / 2, 358, '', { fontFamily: FONT, fontSize: '17px', color: '#4a3420', align: 'center', wordWrap: { width: 400 } }).setOrigin(0.5, 0);
+    this.detailStats = this.add.text(W / 2, 452, '', { fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#7a4a00', align: 'center' }).setOrigin(0.5);
+    box.add([this.detailName, this.detailSub, this.detailDesc, this.detailStats]);
+    const closeBtn = makeButton(this, W / 2, 502, 190, 'بستن', () => box.setVisible(false), { fontSize: 20 });
+    closeBtn.setDepth(101); box.add(closeBtn);
+    this.detailBox = box;
+  }
+  openDetail(kind, tp) {
+    if (kind === 'plant') {
+      const def = L.DEFS[tp];
+      this.detailImg.setTexture('pimg_' + tp);
+      fitBox(this, this.detailImg, 310, 225);
+      this.detailName.setText(def.fa);
+      this.detailSub.setText(def.label);
+      this.detailDesc.setText(def.desc);
+      this.detailStats.setText('هزینه: ' + def.cost + ' خورشید  •  جان: ' + def.hp + '\nخنک‌شدن: ' + def.cooldown + ' ثانیه');
+    } else {
+      const d = L.ZDEF[tp];
+      this.detailImg.setTexture('zimg_' + tp);
+      fitBox(this, this.detailImg, 310, 225);
+      this.detailName.setText(L.ZOMBIE_INFO[tp].fa);
+      this.detailSub.setText(ZLABEL[tp]);
+      this.detailDesc.setText(ZDESC[tp]);
+      this.detailStats.setText('جان: ' + d.hp + (d.accHp ? '  •  زره: ' + d.accHp : '') + '\nسرعت: ' + d.speed);
+    }
+    this.detailBox.setVisible(true);
+  }
+}
+
+/* ================= Seed chooser scene ================= */
+class ChooserScene extends Phaser.Scene {
+  constructor() { super('Chooser'); }
+  create(data) {
+    ensureBaked(this);
+    this.level = (data && data.level) || 1;
+    const unlocked = L.levelPlantUnlocks(this.level);
+    const DEF_ORDER = L.DEFAULT_LOADOUT.concat(['torchwood', 'cabbagepult', 'squash']);
+    this.unlocked = unlocked;
+    this.selected = DEF_ORDER.filter(t => unlocked.indexOf(t) >= 0).slice(0, 8);
+    this.add.image(W / 2, H / 2, 'lawn_photo').setDisplaySize(W, H).setAlpha(0.55).setDepth(0);
+    this.add.rectangle(0, 0, W, H, 0x0a1406, 0.35).setOrigin(0, 0).setDepth(1);
+    const g = this.add.graphics().setDepth(2);
+    g.fillStyle(0xf3e5b8, 0.97); g.fillRoundedRect(24, 18, W - 48, H - 36, 16);
+    g.lineStyle(4, 0x7a5c2e); g.strokeRoundedRect(24, 18, W - 48, H - 36, 16);
+    shadowedText(this, 322, 42, 'بذرهایت را انتخاب کن', 27, '#7a3b00', 3);
+    this.add.text(610, 42, 'روز ' + faNum(this.level), { fontFamily: FONT, fontSize: '20px', fontStyle: 'bold', color: '#b83a1e' }).setOrigin(0.5).setDepth(3);
+    // loadout slots (top-left)
+    this.slotImgs = [];
+    for (let i = 0; i < 8; i++) {
+      const x = 34 + i * 72, y = 62;
+      const sg = this.add.graphics().setDepth(3);
+      sg.fillStyle(0xfff6d8); sg.fillRoundedRect(x, y, 66, 76, 8);
+      sg.lineStyle(2.5, 0xa8843c); sg.strokeRoundedRect(x, y, 66, 76, 8);
+      const im = this.add.image(x + 33, y + 68, 'pimg_sunflower').setOrigin(0.5, 0.98).setDepth(4).setVisible(false);
+      this.slotImgs.push(im);
+    }
+    this.startBtn = makeButton(this, 800, 100, 204, 'شروع!', () => {
+      if (this.selected.length) this.scene.start('Game', { loadout: this.selected.slice(), level: this.level });
+      else Sfx.play('error');
+    }, { fontSize: 27, bg: '#b83a1e' });
+    makeButton(this, 800, 158, 180, 'بازگشت', () => this.scene.start('LevelMap'), { fontSize: 18 });
+    // zombies of this level
+    this.add.text(650, 192, 'زامبی‌های این مرحله:', { fontFamily: FONT, fontSize: '17px', fontStyle: 'bold', color: '#7a3b00' }).setOrigin(0, 0.5).setDepth(3);
+    L.levelZombiePool(this.level).forEach((zt, i) => {
+      const im = this.add.image(662 + i * 37, 234, 'zimg_' + zt).setOrigin(0.5, 0.98).setDepth(4);
+      fitBox(this, im, 33, 40);
+    });
+    // preview panel (right)
+    const pg = this.add.graphics().setDepth(3);
+    pg.fillStyle(0xfff6d8); pg.fillRoundedRect(648, 252, 288, 300, 12);
+    pg.lineStyle(3, 0xa8843c); pg.strokeRoundedRect(648, 252, 288, 300, 12);
+    this.previewName = this.add.text(792, 276, '', { fontFamily: FONT, fontSize: '24px', fontStyle: 'bold', color: '#7a3b00' }).setOrigin(0.5).setDepth(4);
+    this.previewImg = this.add.image(792, 412, 'pimg_sunflower').setOrigin(0.5, 0.98).setDepth(4);
+    this.previewDesc = this.add.text(792, 426, '', { fontFamily: FONT, fontSize: '15px', color: '#5a4632', align: 'center', wordWrap: { width: 260 } }).setOrigin(0.5, 0).setDepth(4);
+    this.previewStats = this.add.text(792, 498, '', { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#7a4a00', align: 'center' }).setOrigin(0.5).setDepth(4);
+    this.tweens.add({ targets: this.previewImg, y: 404, duration: 800, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    // plant cards grid (unlocked only)
+    this.cardGs = [];
+    unlocked.forEach((tp, i) => {
+      const col = i % 4, row = (i / 4) | 0;
+      const x = 30 + col * 154, y = 164 + row * 126;
+      const cg = this.add.graphics().setDepth(3);
+      this.cardGs.push({ g: cg, x, y, tp });
+      const im = this.add.image(x + 74, y + 80, 'pimg_' + tp).setOrigin(0.5, 0.98).setDepth(4);
+      fitBox(this, im, 100, 58);
+      this.add.text(x + 74, y + 8, L.DEFS[tp].fa, { fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#4a2c08' }).setOrigin(0.5).setDepth(4);
+      const sun = this.add.image(x + 40, y + 102, 'sun_small').setDisplaySize(15, 15).setDepth(4);
+      this.add.text(x + 58, y + 102, String(L.DEFS[tp].cost), { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#b06a00' }).setOrigin(0, 0.5).setDepth(4);
+      const zone = this.add.zone(x + 74, y + 58, 148, 116).setInteractive({ useHandCursor: true }).setDepth(5);
+      zone.on('pointerdown', () => {
+        const ix = this.selected.indexOf(tp);
+        if (ix >= 0) this.selected.splice(ix, 1);
+        else if (this.selected.length < 8) this.selected.push(tp);
+        else { Sfx.play('error'); this.refreshPreview(tp); return; }
+        Sfx.play('click');
+        this.refreshChooser();
+        this.refreshPreview(tp);
+      });
+    });
+    this.add.text(322, 566, 'کارت را لمس کن: انتخاب / حذف — پیش‌نمایش گیاه سمت راست است (حداکثر ۸ بذر)', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#7a5c2e' }).setOrigin(0.5).setDepth(3);
+    this.refreshChooser();
+    this.refreshPreview('sunflower');
+  }
+  refreshPreview(tp) {
+    const def = L.DEFS[tp];
+    this.previewImg.setTexture('pimg_' + tp);
+    fitBox(this, this.previewImg, 210, 150);
+    this.previewName.setText(def.fa);
+    this.previewDesc.setText(def.desc);
+    this.previewStats.setText('هزینه: ' + def.cost + ' خورشید  •  جان: ' + def.hp + '\nخنک‌شدن: ' + def.cooldown + ' ثانیه');
+  }
+  refreshChooser() {
+    this.slotImgs.forEach((im, i) => {
+      const tp = this.selected[i];
+      if (tp) { im.setTexture('pimg_' + tp); fitBox(this, im, 56, 56); im.setVisible(true); }
+      else im.setVisible(false);
+    });
+    for (const c of this.cardGs) {
+      const sel = this.selected.indexOf(c.tp) >= 0;
+      c.g.clear();
+      c.g.fillStyle(sel ? 0xd8f2b0 : 0xfff6d8); c.g.fillRoundedRect(c.x, c.y, 148, 116, 10);
+      c.g.lineStyle(3.5, sel ? 0x4c9427 : 0xa8843c); c.g.strokeRoundedRect(c.x, c.y, 148, 116, 10);
+      if (sel) {
+        c.g.fillStyle(0x4c9427); c.g.fillCircle(c.x + 132, c.y + 15, 11);
+        c.g.lineStyle(2.5, 0xffffff); c.g.lineBetween(c.x + 127, c.y + 15, c.x + 131, c.y + 20);
+        c.g.lineBetween(c.x + 131, c.y + 20, c.x + 138, c.y + 9);
+      }
+    }
+    this.startBtn.setText(this.selected.length ? 'شروع! (' + this.selected.length + '/۸)' : 'حداقل یک بذر انتخاب کن');
+    this.startBtn.setAlpha(this.selected.length ? 1 : 0.55);
+  }
+}
+
+/* ================= Level map scene ================= */
+class LevelMapScene extends Phaser.Scene {
+  constructor() { super('LevelMap'); }
   create() {
     ensureBaked(this);
     this.add.image(W / 2, H / 2, 'lawn_photo').setDisplaySize(W, H).setAlpha(0.5).setDepth(0);
@@ -223,109 +569,50 @@ class AlmanacScene extends Phaser.Scene {
     const g = this.add.graphics().setDepth(2);
     g.fillStyle(0xf3e5b8, 0.97); g.fillRoundedRect(24, 18, W - 48, H - 36, 16);
     g.lineStyle(4, 0x7a5c2e); g.strokeRoundedRect(24, 18, W - 48, H - 36, 16);
-    shadowedText(this, W / 2, 52, 'آلبوم گیاهان', 30, '#7a3b00', 3);
-    makeButton(this, 84, 52, 110, 'بازگشت', () => this.scene.start('Title'), { fontSize: 18 });
-
-    L.PLANT_ORDER.forEach((tp, i) => {
-      const def = L.DEFS[tp];
-      const col = i % 4, row = (i / 4) | 0;
-      const x = 44 + col * 228, y = 78 + row * 122;
-      const card = this.add.graphics().setDepth(3);
-      card.fillStyle(0xfff6d8); card.fillRoundedRect(x, y, 214, 112, 10);
-      card.lineStyle(2.5, 0xa8843c); card.strokeRoundedRect(x, y, 214, 112, 10);
-      const icon = this.add.image(x + 52, y + 98, 'pimg_' + tp).setOrigin(0.5, 0.98).setDepth(4);
-      fitBox(this, icon, 86, 88);
-      const name = this.add.text(x + 96, y + 14, def.fa, { fontFamily: FONT, fontSize: '19px', fontStyle: 'bold', color: '#4a2c08' }).setDepth(4);
-      const en = this.add.text(x + 96, y + 38, def.label, { fontFamily: FONT, fontSize: '12px', color: '#8a7a5a' }).setDepth(4);
-      const desc = this.add.text(x + 96, y + 56, def.desc, { fontFamily: FONT, fontSize: '14px', color: '#5a4632', wordWrap: { width: 112 } }).setDepth(4);
-      const sun = this.add.image(x + 104, y + 100, 'sun_small').setDisplaySize(15, 15).setDepth(4);
-      this.add.text(x + 116, y + 100, String(def.cost), { fontFamily: FONT, fontSize: '16px', fontStyle: 'bold', color: '#b06a00' }).setOrigin(0, 0.5).setDepth(4);
-    });
-
-    shadowedText(this, W / 2, 462, 'زامبی‌ها', 26, '#7a3b00', 3);
-    ZOMBIE_TYPES.forEach((tp, i) => {
-      const x = 34 + i * 100, y = 482;
-      const card = this.add.graphics().setDepth(3);
-      card.fillStyle(0xe8e2d0); card.fillRoundedRect(x, y, 94, 92, 8);
-      card.lineStyle(2, 0x8a8474); card.strokeRoundedRect(x, y, 94, 92, 8);
-      const tex = this.textures.get('zimg_' + tp);
-      const fr = tex.getSourceImage();
-      const hh = 64, ww = fr.width * (hh / fr.height);
-      this.add.image(x + 47, y + 58, 'zimg_' + tp).setOrigin(0.5, 1).setDisplaySize(Math.min(ww, 96), hh).setDepth(4);
-      this.add.text(x + 47, y + 80, L.ZOMBIE_INFO[tp].fa, { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#3a3428' }).setOrigin(0.5).setDepth(4);
-    });
-  }
-}
-
-/* ================= Seed chooser scene ================= */
-class ChooserScene extends Phaser.Scene {
-  constructor() { super('Chooser'); }
-  create() {
-    ensureBaked(this);
-    this.selected = L.DEFAULT_LOADOUT.slice();
-    this.add.image(W / 2, H / 2, 'lawn_photo').setDisplaySize(W, H).setAlpha(0.55).setDepth(0);
-    this.add.rectangle(0, 0, W, H, 0x0a1406, 0.35).setOrigin(0, 0).setDepth(1);
-    const g = this.add.graphics().setDepth(2);
-    g.fillStyle(0xf3e5b8, 0.97); g.fillRoundedRect(24, 18, W - 48, H - 36, 16);
-    g.lineStyle(4, 0x7a5c2e); g.strokeRoundedRect(24, 18, W - 48, H - 36, 16);
-    shadowedText(this, W / 2, 56, 'بذرهایت را انتخاب کن (حداکثر ۸)', 28, '#7a3b00', 3);
-    this.slotImgs = []; this.cardGs = []; this.cardImgs = [];
-    for (let i = 0; i < 8; i++) {
-      const x = 180 + i * 74, y = 82;
-      const sg = this.add.graphics().setDepth(3);
-      sg.fillStyle(0xfff6d8); sg.fillRoundedRect(x, y, 66, 76, 8);
-      sg.lineStyle(2.5, 0xa8843c); sg.strokeRoundedRect(x, y, 66, 76, 8);
-      const im = this.add.image(x + 33, y + 66, 'pimg_sunflower').setOrigin(0.5, 0.98).setDepth(4).setVisible(false);
-      this.slotImgs.push(im);
-    }
-    L.PLANT_ORDER.forEach((tp, i) => {
-      const col = i % 4, row = (i / 4) | 0;
-      const x = 52 + col * 222, y = 182 + row * 118;
-      const cg = this.add.graphics().setDepth(3);
-      cg.fillStyle(0xfff6d8); cg.fillRoundedRect(x, y, 206, 106, 10);
-      cg.lineStyle(3, 0xa8843c); cg.strokeRoundedRect(x, y, 206, 106, 10);
-      const im = this.add.image(x + 48, y + 92, 'pimg_' + tp).setOrigin(0.5, 0.98).setDepth(4);
-      fitBox(this, im, 82, 80);
-      this.add.text(x + 88, y + 18, L.DEFS[tp].fa, { fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#4a2c08' }).setDepth(4);
-      this.add.text(x + 88, y + 44, 'هزینه: ' + L.DEFS[tp].cost, { fontFamily: FONT, fontSize: '15px', color: '#7a5c2e' }).setDepth(4);
-      this.add.text(x + 88, y + 66, L.DEFS[tp].desc, { fontFamily: FONT, fontSize: '13px', color: '#80705a', wordWrap: { width: 112 } }).setDepth(4);
-      const zone = this.add.zone(x + 103, y + 53, 206, 106).setInteractive({ useHandCursor: true }).setDepth(5);
-      zone.on('pointerdown', () => {
-        const ix = this.selected.indexOf(tp);
-        if (ix >= 0) this.selected.splice(ix, 1);
-        else if (this.selected.length < 8) this.selected.push(tp);
-        else { Sfx.play('error'); return; }
-        Sfx.play('click');
-        this.refreshChooser();
-      });
-      this.cardGs.push({ g: cg, x, y, tp });
-    });
-    this.startBtn = makeButton(this, W / 2 + 130, 552, 240, 'شروع بازی ▶', () => {
-      if (this.selected.length) this.scene.start('Game', { loadout: this.selected.slice() });
-    }, { fontSize: 24, bg: '#b83a1e' });
-    makeButton(this, W / 2 - 170, 552, 160, 'بازگشت', () => this.scene.start('Title'), { fontSize: 20 });
-    this.refreshChooser();
-  }
-  refreshChooser() {
-    this.slotImgs.forEach((im, i) => {
-      const tp = this.selected[i];
-      if (tp) { im.setTexture('pimg_' + tp); fitBox(this, im, 56, 54); im.setVisible(true); }
-      else im.setVisible(false);
-    });
-    for (const c of this.cardGs) {
-      const sel = this.selected.indexOf(c.tp) >= 0;
-      c.g.clear();
-      c.g.fillStyle(sel ? 0xd8f2b0 : 0xfff6d8); c.g.fillRoundedRect(c.x, c.y, 206, 106, 10);
-      c.g.lineStyle(3.5, sel ? 0x4c9427 : 0xa8843c); c.g.strokeRoundedRect(c.x, c.y, 206, 106, 10);
-      if (sel) {
-        const ix = this.selected.indexOf(c.tp);
-        c.g.fillStyle(0x4c9427); c.g.fillCircle(c.x + 190, c.y + 16, 11);
-        c.g.lineStyle(2.5, 0xffffff); c.g.lineBetween(c.x + 185, c.y + 16, c.x + 189, c.y + 21);
-        c.g.lineBetween(c.x + 189, c.y + 21, c.x + 196, c.y + 10);
+    shadowedText(this, W / 2, 52, 'ماجراجویی — روزها', 30, '#7a3b00', 3);
+    makeButton(this, 86, 52, 116, 'بازگشت', () => this.scene.start('Title'), { fontSize: 18 });
+    const unlocked = unlockedLevel(), done = completedSet();
+    const pts = [[150, 452], [335, 318], [512, 402], [688, 266], [842, 352]];
+    const path = this.add.graphics().setDepth(3);
+    path.lineStyle(12, 0xc9a869, 0.95);
+    for (let i = 0; i < pts.length - 1; i++) path.lineBetween(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+    path.lineStyle(3, 0x8a6a3f, 0.9);
+    for (let i = 0; i < pts.length - 1; i++) path.lineBetween(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+    pts.forEach((pt, i) => {
+      const lv = i + 1;
+      const isDone = done.has(String(lv));
+      const isLocked = lv > unlocked;
+      const sg = this.add.graphics().setDepth(4);
+      sg.fillStyle(0x2a1a08, 0.35); sg.fillCircle(pt[0] + 3, pt[1] + 5, 46);
+      sg.fillStyle(isLocked ? 0x9a9585 : isDone ? 0x7ec850 : 0xf3e5b8);
+      sg.fillCircle(pt[0], pt[1], 46);
+      sg.lineStyle(4, isLocked ? 0x6e6a5e : 0x7a5c2e); sg.strokeCircle(pt[0], pt[1], 46);
+      if (!isLocked) { sg.lineStyle(2, 0xffffff, 0.6); sg.strokeCircle(pt[0], pt[1], 38); }
+      if (isDone) {
+        sg.lineStyle(6, 0x2e6b12);
+        sg.lineBetween(pt[0] - 17, pt[1] + 15, pt[0] - 6, pt[1] + 26);
+        sg.lineBetween(pt[0] - 6, pt[1] + 26, pt[0] + 18, pt[1] + 1);
       }
-    }
-    this.startBtn.setText(this.selected.length ? 'شروع بازی ▶' : 'حداقل یک بذر انتخاب کن');
-    this.startBtn.setAlpha(this.selected.length ? 1 : 0.55);
+      if (isLocked) {
+        sg.fillStyle(0x4a463c); sg.fillRoundedRect(pt[0] - 12, pt[1] + 9, 24, 18, 3);
+        sg.lineStyle(4, 0x4a463c); sg.beginPath(); sg.arc(pt[0], pt[1] + 9, 10, Math.PI, 0); sg.strokePath();
+        sg.fillStyle(0xd8d2c2); sg.fillCircle(pt[0], pt[1] + 17, 3);
+      }
+      const numTxt = this.add.text(pt[0], pt[1] - 6, isLocked ? '؟' : faNum(lv), { fontFamily: FONT, fontSize: '32px', fontStyle: 'bold', color: isLocked ? '#5a564c' : '#7a3b00' }).setOrigin(0.5).setDepth(5);
+      this.add.text(pt[0], pt[1] + 54, 'روز ' + faNum(lv), { fontFamily: FONT, fontSize: '20px', fontStyle: 'bold', color: isLocked ? '#8a8578' : '#4a3420' }).setOrigin(0.5).setDepth(5);
+      const zone = this.add.zone(pt[0], pt[1], 100, 100).setInteractive({ useHandCursor: !isLocked }).setDepth(6);
+      zone.on('pointerdown', () => {
+        if (isLocked) {
+          Sfx.play('error'); buzz(35);
+          this.tweens.add({ targets: sg, x: 5, duration: 45, yoyo: true, repeat: 3 });
+        } else {
+          Sfx.play('click'); buzz(12);
+          this.scene.start('Chooser', { level: lv });
+        }
+      });
+      if (!isLocked && !isDone) this.tweens.add({ targets: numTxt, scale: { from: 1, to: 1.18 }, duration: 800, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    });
+    shadowedText(this, W / 2, 566, 'روزهای قفل را با بردن مرحلهٔ قبل باز کن', 17, '#f3e5b8', 5);
   }
 }
 
@@ -335,7 +622,8 @@ class GameScene extends Phaser.Scene {
   create(data) {
     ensureBaked(this);
     this.loadout = (data && data.loadout && data.loadout.length ? data.loadout : L.DEFAULT_LOADOUT).slice();
-    this.S = L.createState(this.loadout);
+    this.level = (data && data.level) || 1;
+    this.S = L.createState(this.loadout, this.level);
     this.selectedType = null;
     this.dragType = null;
     this.shovelMode = false;
@@ -353,8 +641,13 @@ class GameScene extends Phaser.Scene {
     this.lastSun = -1;
     this.lastHint = '';
     this.hintDirty = true;
+    this.tutSun = false;
+    this.rings = [];
+    this.chugT = 0;
+    this.clouds = [{ x: 120, y: GY + 16, s: 1, v: 7 }, { x: 430, y: GY + 30, s: 1.35, v: 10 }, { x: 730, y: GY + 10, s: 0.8, v: 5 }];
 
     this.add.image(W / 2, H / 2, 'lawn_bg').setDisplaySize(W, H).setDepth(-100);
+    this.cloudGfx = this.add.graphics().setDepth(-50);
     this.hoverGfx = this.add.graphics().setDepth(40);
     this.poleImgs = [];
     this.plantShadowImgs = new Map();
@@ -517,6 +810,7 @@ class GameScene extends Phaser.Scene {
       const tp = this.selectedType;
       const ok = L.tryPlant(S, tp, cell.r, cell.c);
       if (ok) {
+        buzz(15);
         if (!(p.event && p.event.shiftKey)) this.selectedType = null;
         this.hintDirty = true;
       } else Sfx.play('error');
@@ -529,6 +823,7 @@ class GameScene extends Phaser.Scene {
     const cell = this.cellAt(p.worldX, p.worldY);
     if (!cell) return; // plain tap on packet: keep selection for tap-tap planting
     if (L.tryPlant(this.S, tp, cell.r, cell.c)) {
+      buzz(15);
       if (!(p.event && p.event.shiftKey)) this.selectedType = null;
       this.hintDirty = true;
     } else Sfx.play('error');
@@ -545,52 +840,62 @@ class GameScene extends Phaser.Scene {
     const dim = this.add.rectangle(0, 0, W, H, 0x060a04, 0.72).setOrigin(0, 0).setInteractive();
     box.add(dim);
     const g = this.add.graphics();
-    g.fillStyle(0xf3e5b8); g.fillRoundedRect(280, 150, 400, 320, 16);
-    g.lineStyle(4, 0x7a5c2e); g.strokeRoundedRect(280, 150, 400, 320, 16);
+    g.fillStyle(0xf3e5b8); g.fillRoundedRect(280, 132, 400, 368, 16);
+    g.lineStyle(4, 0x7a5c2e); g.strokeRoundedRect(280, 132, 400, 368, 16);
     box.add(g);
-    const title = this.add.text(W / 2, 192, 'منوی بازی', { fontFamily: FONT, fontSize: '30px', fontStyle: 'bold', color: '#7a3b00' }).setOrigin(0.5);
+    const title = this.add.text(W / 2, 174, 'منوی بازی', { fontFamily: FONT, fontSize: '30px', fontStyle: 'bold', color: '#7a3b00' }).setOrigin(0.5);
     box.add(title);
     const mk = (y, label, cb, w) => {
       const b = makeButton(this, W / 2, y, w || 240, label, () => { this._suppress = true; cb(); }, { fontSize: 21 });
       b.setDepth(3001); box.add(b); return b;
     };
-    mk(252, 'ادامه بازی', () => this.toggleMenu());
-    mk(316, 'شروع دوباره', () => { this.scene.restart({ loadout: this.loadout }); });
-    this.soundBtn = mk(380, '', () => { Sfx.muted = !Sfx.muted; this.refreshSoundBtn(); });
-    mk(444, 'بازگشت به عنوان', () => { this.scene.start('Title'); });
-    const help = this.add.text(W / 2, 500, 'راهنما: کلیک روی خورشید = جمع‌آوری • ۱ تا ۸ بذر • S بیل • Shift نگه‌دار = کاشت پیاپی', { fontFamily: FONT, fontSize: '15px', color: '#e8f2d0' }).setOrigin(0.5);
+    mk(238, 'ادامه بازی', () => this.toggleMenu());
+    mk(294, 'شروع دوباره', () => { this.scene.restart({ loadout: this.loadout, level: this.level }); });
+    this.soundBtn = mk(350, '', () => { setSound(!SETTINGS.sound); this.refreshSoundBtn(); });
+    this.musicBtn = mk(406, '', () => { setMusic(!SETTINGS.music); this.refreshSoundBtn(); });
+    mk(462, 'بازگشت به عنوان', () => { this.scene.start('Title'); });
+    const help = this.add.text(W / 2, 532, 'راهنما: کلیک روی خورشید = جمع‌آوری • ۱ تا ۸ بذر • S بیل • Shift نگه‌دار = کاشت پیاپی', { fontFamily: FONT, fontSize: '15px', color: '#e8f2d0' }).setOrigin(0.5);
     box.add(help);
     this.menuBox = box;
     this.refreshSoundBtn();
   }
-  refreshSoundBtn() { if (this.soundBtn) this.soundBtn.setText(Sfx.muted ? 'صدا: خاموش (M)' : 'صدا: روشن (M)'); }
+  refreshSoundBtn() {
+    if (this.soundBtn) this.soundBtn.setText(SETTINGS.sound ? 'صدا: روشن (M)' : 'صدا: خاموش (M)');
+    if (this.musicBtn) this.musicBtn.setText(SETTINGS.music ? 'موسیقی: روشن' : 'موسیقی: خاموش');
+  }
   buildEndOverlay() {
     const box = this.add.container(0, 0).setDepth(3200).setVisible(false);
     const dim = this.add.rectangle(0, 0, W, H, 0x060a04, 0.72).setOrigin(0, 0).setInteractive();
     box.add(dim);
     const g = this.add.graphics();
-    g.fillStyle(0xf3e5b8); g.fillRoundedRect(230, 170, 500, 280, 16);
-    g.lineStyle(4, 0x7a5c2e); g.strokeRoundedRect(230, 170, 500, 280, 16);
+    g.fillStyle(0xf3e5b8); g.fillRoundedRect(160, 170, 640, 280, 16);
+    g.lineStyle(4, 0x7a5c2e); g.strokeRoundedRect(160, 170, 640, 280, 16);
     box.add(g);
     this.endTitle = this.add.text(W / 2, 228, '', { fontFamily: FONT, fontSize: '36px', fontStyle: 'bold', color: '#7a3b00' }).setOrigin(0.5);
     box.add(this.endTitle);
     this.endStats = this.add.text(W / 2, 286, '', { fontFamily: FONT, fontSize: '20px', color: '#4a3420', align: 'center', lineSpacing: 8 }).setOrigin(0.5);
     box.add(this.endStats);
-    const b1 = makeButton(this, W / 2 - 130, 392, 230, 'بازی دوباره', () => this.scene.restart({ loadout: this.loadout }), { fontSize: 21, bg: '#b83a1e' });
+    this.nextBtn = makeButton(this, 268, 392, 200, 'مرحله بعد', () => this.scene.start('Chooser', { level: Math.min(5, this.level + 1) }), { fontSize: 21, bg: '#b83a1e' });
+    this.nextBtn.setDepth(3201); box.add(this.nextBtn);
+    const b1 = makeButton(this, W / 2, 392, 200, 'تلاش دوباره', () => this.scene.restart({ loadout: this.loadout, level: this.level }), { fontSize: 21, bg: '#b83a1e' });
     b1.setDepth(3201); box.add(b1);
-    const b2 = makeButton(this, W / 2 + 130, 392, 230, 'صفحه عنوان', () => this.scene.start('Title'), { fontSize: 21 });
+    const b2 = makeButton(this, 692, 392, 190, 'عنوان', () => this.scene.start('Title'), { fontSize: 21 });
     b2.setDepth(3201); box.add(b2);
     this.endBox = box;
   }
   showEnd(win) {
     this.endShown = true;
-    this.endTitle.setText(win ? 'پیروزی!' : 'زامبی‌ها مغزت را خوردند!');
+    if (win) { markLevelComplete(this.level); buzz([70, 50, 70, 50, 150]); }
+    else buzz([90, 40, 90]);
+    this.endTitle.setText(win ? 'مرحله ' + faNum(this.level) + ' کامل شد!' : 'زامبی‌ها مغزت را خوردند!');
     this.endTitle.setColor(win ? '#3f7a12' : '#a02020');
     const mins = Math.floor(this.S.levelTime / 60), secs = Math.floor(this.S.levelTime % 60);
-    this.endStats.setText((win ? 'چمن نجات پیدا کرد!' : 'نکته: آفتابگردون بیشتر = اقتصاد قوی‌تر') +
-      '\nزامبی‌های کشته‌شده: ' + this.S.kills + ' از ' + this.S.totalPlanned +
+    this.endStats.setText((win ? '★ خانه نجات پیدا کرد! ★' : 'نکته: آفتابگردون بیشتر = اقتصاد قوی‌تر') +
+      '\nزامبی‌های کشته‌شده: ' + this.S.kills +
+      '\nخورشیدهای جمع‌شده: ' + this.S.sunsCollected +
       '\nزمان: ' + mins + ':' + String(secs).padStart(2, '0') +
       '\nچمن‌زن‌های باقی‌مانده: ' + this.S.mowers.filter(m => m.state === 'idle').length);
+    if (this.nextBtn) this.nextBtn.setVisible(win && this.level < 5);
     this.endBox.setVisible(true);
   }
 
@@ -598,12 +903,14 @@ class GameScene extends Phaser.Scene {
   drainEvents() {
     const S = this.S;
     for (const e of S.events) {
-      if (e.k === 'sfx') Sfx.play(e.name);
+      if (e.k === 'sfx') { Sfx.play(e.name); if (e.name === 'sun') this.tutSun = true; }
       else if (e.k === 'burst') this.spawnBurst(e.x, e.y, e.n || 6, e.colors, e.spd || 140);
       else if (e.k === 'float') this.spawnFloat(e.x, e.y, e.text, e.color, e.size);
       else if (e.k === 'explosion') this.spawnExplosion(e.x, e.y, e.type);
       else if (e.k === 'headpop') {
         this.particles.push({ x: e.x, y: e.y, vx: -30 + Math.random() * 40, vy: -170, life: 0, maxLife: 0.85, size: e.garg ? 15 : 10, color: '#a9bd97', grav: 520 });
+        const _nz = performance.now();
+        if (!this._lastBuzz || _nz - this._lastBuzz > 180) { this._lastBuzz = _nz; buzz(25); }
       }
     }
     S.events.length = 0;
@@ -632,11 +939,25 @@ class GameScene extends Phaser.Scene {
     }
     spr.type = type; spr.t = 0; spr.life = type === 'cherry' ? 0.65 : 0.55;
     spr.spr.setTexture(type === 'cherry' ? 'expl_cherry' : 'expl_potato').setPosition(x, y).setVisible(true).setAlpha(1).setRotation(0);
+    this.rings.push({ x, y, t: 0, life: 0.45, maxR: type === 'cherry' ? 155 : 100 });
+    buzz(60);
   }
 
   /* ---------- per-frame sync ---------- */
   plantTexKey(p) {
-    return 'pimg_' + p.type;
+    const base = 'pimg_' + p.type;
+    const ex = k => this.textures.exists(k);
+    if (p.type === 'wallnut' && p.maxHp > 0) {
+      const f = p.hp / p.maxHp;
+      if (f < 0.35 && ex('pimg_wallnut_crack2')) return 'pimg_wallnut_crack2';
+      if (f < 0.65 && ex('pimg_wallnut_crack1')) return 'pimg_wallnut_crack1';
+    }
+    if (p.type === 'torchwood') {
+      const fk = 'pimg_torchwood_' + (Math.floor(this.S.levelTime * 7 + p.phase) % 2 === 0 ? 'a' : 'b');
+      if (ex(fk)) return fk;
+    }
+    if (p.type === 'chomper' && p.biteT > 0.4 && ex('pimg_chomper_bite')) return 'pimg_chomper_bite';
+    return base;
   }
   syncPlants() {
     const S = this.S;
@@ -676,7 +997,7 @@ class GameScene extends Phaser.Scene {
       if (p.type === 'sunflower' && p.glow > 0.4) k *= 1 + 0.05 * Math.sin(S.levelTime * 10);
       if (p.type === 'chomper' && p.chewT > 0) k *= 1 + 0.07 * Math.sin(S.levelTime * 9);
       if (p.type === 'torchwood') k *= 1 + 0.02 * Math.sin(S.levelTime * 13 + p.phase);
-      const pd = plantDisp(this, p.type);
+      const pd = plantDispKey(this, key, p.type);
       const ky = (p.type === 'potatomine' && !p.armed) ? 0.78 : 1;
       e.spr.setDisplaySize(pd.w * k, pd.h * k * ky);
       if (p.hitT > 0.06) e.spr.setTint(0xff9a8a); else e.spr.clearTint();
@@ -687,7 +1008,27 @@ class GameScene extends Phaser.Scene {
     }
   }
   zombieTex(z) {
-    return 'zimg_' + z.type;
+    const base = 'zimg_' + z.type;
+    const ex = k => this.textures.exists(k);
+    if (z.type === 'newspaper' && z.enraged && ex('zimg_newspaper_rage')) return 'zimg_newspaper_rage';
+    if (z.state === 'dying' || z.state === 'thrown') return base;
+    if ((z.type === 'cone' || z.type === 'bucket' || z.type === 'football') && z.accMax > 0 && z.hp <= z.maxHp - z.accMax) {
+      const nk = base + '_noacc';
+      if (ex(nk)) return nk;
+    }
+    if (z.type === 'pole' && z.state === 'vault' && ex('zimg_pole_vault')) return 'zimg_pole_vault';
+    if (z.type === 'gargantuar' && (z.state === 'windup' || z.state === 'smash')) {
+      const gk = 'zimg_gargantuar_' + z.state;
+      if (ex(gk)) return gk;
+    }
+    if (z.eating) {
+      const ek = base + '_eat';
+      if (ex(ek)) return ek;
+    } else if (z.state === 'walk') {
+      const bk = base + '_b';
+      if (ex(bk) && Math.sin(z.animT) < 0) return bk;
+    }
+    return base;
   }
   syncZombies() {
     const S = this.S;
@@ -704,7 +1045,11 @@ class GameScene extends Phaser.Scene {
         this.zombieSprites.set(z.id, e);
       }
       const key = this.zombieTex(z);
-      if (e.spr.texture.key !== key) e.spr.setTexture(key);
+      if (e.spr.texture.key !== key) {
+        e.spr.setTexture(key);
+        const kd = zomDispKey(this, key, z.type);
+        e.spr.setDisplaySize(kd.w, kd.h);
+      }
       const feet = L.feetYOf(z.row);
       let x = z.x, y = feet + 3, rot = 0, alpha = 1;
       if (z.state === 'dying') {
@@ -735,8 +1080,18 @@ class GameScene extends Phaser.Scene {
       if (!seen.has(id)) { e.spr.destroy(); e.sh.destroy(); this.zombieSprites.delete(id); }
     }
   }
-  syncSmall() {
+  syncSmall(dt) {
     const S = this.S;
+    dt = dt || 0.016;
+    // ambient drifting pollen over the lawn
+    if (this.particles.length < 240 && Math.random() < dt * 1.4) {
+      this.particles.push({ x: GX + Math.random() * (L.GRID_R - GX), y: GY + Math.random() * (L.GRID_B - GY), vx: 6 + Math.random() * 14, vy: -4 - Math.random() * 8, life: 0, maxLife: 2.5 + Math.random() * 1.5, size: 1.4 + Math.random() * 1.4, color: '#fff6c9', grav: 0 });
+    }
+    // lawnmower engine chug while any mower runs
+    if (S.mowers.some(m => m.state === 'running')) {
+      this.chugT = (this.chugT || 0) + dt;
+      if (this.chugT > 0.32) { this.chugT = 0; Sfx.play('mowerChug'); }
+    }
     // peas
     this.peaImgs.forEach((im, i) => {
       const pea = S.peas[i];
@@ -830,6 +1185,29 @@ class GameScene extends Phaser.Scene {
       const k = 0.55 + pr * 1.0;
       e.spr.setDisplaySize(base * k, base * k).setAlpha(1 - pr * 0.35);
     }
+    // shockwave rings
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const rr = this.rings[i];
+      rr.t += dt;
+      if (rr.t >= rr.life) { this.rings.splice(i, 1); continue; }
+      const pr = rr.t / rr.life;
+      const rad = rr.maxR * (1 - Math.pow(1 - pr, 2));
+      g.lineStyle(Math.max(1, 6 * (1 - pr)), 0xffe9a8, (1 - pr) * 0.9);
+      g.strokeCircle(rr.x, rr.y, rad);
+    }
+    // drifting clouds above the lawn (below the top bar)
+    if (this.cloudGfx && this.clouds) {
+      const cg = this.cloudGfx;
+      cg.clear();
+      for (const c of this.clouds) {
+        c.x += c.v * dt;
+        if (c.x > W + 110) c.x = -110;
+        cg.fillStyle(0xffffff, 0.5);
+        cg.fillEllipse(c.x, c.y, 84 * c.s, 24 * c.s);
+        cg.fillEllipse(c.x - 26 * c.s, c.y + 6, 52 * c.s, 17 * c.s);
+        cg.fillEllipse(c.x + 30 * c.s, c.y + 6, 58 * c.s, 19 * c.s);
+      }
+    }
     // camera shake from logic
     const cam = this.cameras.main;
     if (this.S.shakeT > 0) {
@@ -884,10 +1262,13 @@ class GameScene extends Phaser.Scene {
       g.fillStyle(0x7ec850);
       g.fillRoundedRect(pg.x, pg.y, Math.max(6, pg.w * frac), pg.h, 6);
     }
-    g.lineStyle(2, 0xd8c898);
     for (const f of S.flagFractions) {
       const fx = pg.x + pg.w * f;
-      g.lineBetween(fx, pg.y - 3, fx, pg.y + pg.h + 3);
+      const passed = frac >= f;
+      g.fillStyle(passed ? 0x7ec850 : 0xffffff, 0.95);
+      g.fillTriangle(fx - 8, pg.y - 6, fx + 8, pg.y - 6, fx, pg.y + pg.h + 7);
+      g.lineStyle(1.5, 0x2a1a08, 0.5);
+      g.lineBetween(fx, pg.y - 6, fx, pg.y + pg.h + 7);
     }
     if (this.progHead) this.progHead.setPosition(pg.x + pg.w * frac, pg.y + pg.h / 2);
     // hover cell + ghost
@@ -916,12 +1297,26 @@ class GameScene extends Phaser.Scene {
       const a = t < 0.3 ? t / 0.3 : t > life - 0.8 ? Math.max(0, (life - t) / 0.8) : 1;
       this.bannerText.setAlpha(a).setScale(0.9 + 0.1 * Math.min(1, t * 3));
     } else this.bannerText.setVisible(false);
+    // tutorial arrow pointing at the first sun (level 1, before first pickup)
+    if (this.level === 1 && !this.tutSun && S.suns.length) {
+      const s0 = S.suns[0];
+      const bounce = Math.sin(S.levelTime * 6) * 5;
+      const ax = s0.x, ay = s0.y - 56 + bounce;
+      g.fillStyle(0xffd94d, 0.95);
+      g.fillRect(ax - 4, ay - 26, 8, 18);
+      g.fillTriangle(ax - 13, ay - 10, ax + 13, ay - 10, ax, ay + 8);
+      g.lineStyle(2, 0x7a4a00, 0.8);
+      g.strokeTriangle(ax - 13, ay - 10, ax + 13, ay - 10, ax, ay + 8);
+    }
     // hint
     let hint;
-    if (this.shovelMode) hint = 'بیل: روی یک گیاه کلیک کن تا برداشته شود (S = لغو)';
-    else if (this.selectedType) hint = L.DEFS[this.selectedType].fa + ' انتخاب شده — روی خانهٔ خالی کلیک کن';
-    else if (S.levelTime < 22) hint = 'خورشیدها را جمع کن و آفتابگردون بکار! (کلید ۱)';
-    else hint = 'بذر را با ۱ تا ۸ انتخاب کن • S بیل • Space منو • M بی‌صدا';
+    if (this.shovelMode) hint = 'بیل: روی یک گیاه بزن تا برداشته شود (S = لغو)';
+    else if (this.selectedType) hint = L.DEFS[this.selectedType].fa + ' انتخاب شده — روی خانهٔ خالی بزن';
+    else if (this.level === 1 && !this.tutSun) hint = 'خورشیدها را لمس کن تا جمع شوند!';
+    else if (this.level === 1 && !S.grid.some(row => row.some(p => p))) hint = 'حالا یک آفتابگردون از ستون چپ بکار!';
+    else if (this.level === 1 && !S.grid.some(row => row.some(p => p && (p.type === 'peashooter' || p.type === 'snowpea' || p.type === 'repeater')))) hint = 'نخودپرتاب‌کن هم بکار تا از خانه دفاع کند';
+    else if (S.levelTime < 22) hint = 'خورشیدها را جمع کن و آفتابگردون بکار!';
+    else hint = 'بذر چپ = انتخاب • درگ روی چمن = کاشت • MENU بالای صفحه';
     if (hint !== this.lastHint) { this.lastHint = hint; this.hintText.setText(hint); }
   }
 
@@ -941,7 +1336,7 @@ class GameScene extends Phaser.Scene {
     const dt = Math.min(dtMs / 1000, 0.05);
     this.syncPlants();
     this.syncZombies();
-    this.syncSmall();
+    this.syncSmall(dt);
     this.syncFx(dt);
     this.syncUI();
     if (this.S.gameState !== 'playing' && !this.endShown && this.S.stateT > 1.0) {
@@ -950,7 +1345,7 @@ class GameScene extends Phaser.Scene {
   }
 }
 
-window.__PVZ_Scenes = { BootScene, TitleScene, AlmanacScene, ChooserScene, GameScene };
+window.__PVZ_Scenes = { BootScene, TitleScene, AlmanacScene, ChooserScene, LevelMapScene, GameScene };
 
 const config = {
   type: Phaser.AUTO,
@@ -958,7 +1353,7 @@ const config = {
   width: W, height: H,
   backgroundColor: '#87b8d9',
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  scene: [BootScene, TitleScene, AlmanacScene, ChooserScene, GameScene],
+  scene: [BootScene, TitleScene, AlmanacScene, ChooserScene, LevelMapScene, GameScene],
   render: { antialias: true },
 };
 window.__game = new Phaser.Game(config);
