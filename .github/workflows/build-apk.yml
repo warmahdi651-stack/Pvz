@@ -7,6 +7,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -56,3 +58,17 @@ jobs:
           name: PvZ-Remake-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Commit APK back to the repo
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk PvZ-Remake.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B arena/66005532-pvz
+          git add PvZ-Remake.apk
+          if git diff --cached --quiet; then
+            echo "APK unchanged, nothing to commit."
+            exit 0
+          fi
+          git commit -m "Built PvZ-Remake.apk (Android debug build) [skip ci]"
+          git push origin arena/66005532-pvz
